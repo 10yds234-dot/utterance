@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.venv/
+.venv-build/
+build/
+dist/
+models/
+packaging/icons/
+.DS_Store
+*.dmg
+*.exe
+*.zip
+*.egg-info/

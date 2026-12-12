@@ -1,0 +1,109 @@
+name: Build macOS & Windows Releases
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    name: Build macOS (.dmg)
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install build dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-build.txt
+
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Generate icons & build macOS .app + .dmg
+        run: |
+          python packaging/generate_icons.py
+          pyinstaller --clean --noconfirm packaging/utterance_studio.spec
+          codesign --force --deep --sign - "dist/Utterance Studio.app" || true
+          mkdir -p build/dmg_staging
+          cp -R "dist/Utterance Studio.app" build/dmg_staging/
+          ln -s /Applications build/dmg_staging/Applications
+          hdiutil create \
+            -volname "Utterance Studio" \
+            -srcfolder build/dmg_staging \
+            -ov -format UDZO \
+            "dist/UtteranceStudio-macOS-arm64.dmg"
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: UtteranceStudio-macOS
+          path: dist/UtteranceStudio-macOS-arm64.dmg
+
+  build-windows:
+    name: Build Windows (Setup .exe & Portable .zip)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install build dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-build.txt
+
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Generate icons & build Windows app
+        shell: pwsh
+        run: |
+          python packaging/generate_icons.py
+          $env:BUILD_ONEFILE = "0"
+          pyinstaller --clean --noconfirm packaging/utterance_studio.spec
+          Compress-Archive -Path dist\UtteranceStudio\* -DestinationPath dist\UtteranceStudio-Windows-Portable.zip
+
+      - name: Compile single-file Windows Installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          & $iscc packaging\windows_installer.iss
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: UtteranceStudio-Windows
+          path: |
+            dist/UtteranceStudio-Windows-Setup.exe
+            dist/UtteranceStudio-Windows-Portable.zip
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-macos, build-windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*
+          generate_release_notes: true

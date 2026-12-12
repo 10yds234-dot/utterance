@@ -1,0 +1,18 @@
+[project]
+name = "utterance-studio"
+version = "0.1.0"
+description = "Korean Utterance (발화문) vs Narration (서술문) Desktop Workbench based on KcBERT"
+requires-python = ">=3.10"
+dependencies = [
+    "PySide6>=6.7.0",
+    "torch>=2.2.0",
+    "transformers>=4.40.0",
+    "datasets>=2.19.0",
+    "accelerate>=0.30.0",
+    "scikit-learn>=1.4.0",
+    "pandas>=2.2.0",
+    "numpy>=1.26.0",
+]
+
+[project.scripts]
+utterance-studio = "main:main"

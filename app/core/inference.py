@@ -1,0 +1,195 @@
+"""Inference engine for Utterance (발화문) vs Narration (서술문) classification.
+
+Supports both fine-tuned Hugging Face transformer models (e.g. kcbert_austerlitz)
+and a zero-dependency rule-based fallback based on the original heuristic patterns.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, List, Optional
+
+from app.core.device import resolve_device
+from app.core.preprocessing import LABEL_NAMES, auto_label_sentence
+
+
+@dataclass
+class PredictionItem:
+    index: int
+    text: str
+    prob_speech: float
+    label_id: int
+    label_name: str
+    confidence: float
+    source: str  # "모델" or rule description
+
+
+class StyleClassifier:
+    """Manages either a fine-tuned Transformer model or the rule-based fallback."""
+
+    def __init__(self) -> None:
+        self.mode: str = "rule"  # "rule" | "model"
+        self.model_path: Optional[str] = None
+        self.model_name: str = "규칙 기반 분석기 (기본)"
+        self.device: str = "cpu"
+        self.max_length: int = 256
+        self._tokenizer = None
+        self._model = None
+
+    @property
+    def is_neural(self) -> bool:
+        return self.mode == "model" and self._model is not None and self._tokenizer is not None
+
+    def use_rule_mode(self) -> None:
+        """Switch back to lightweight rule-based classification."""
+        self._model = None
+        self._tokenizer = None
+        self.mode = "rule"
+        self.model_path = None
+        self.model_name = "규칙 기반 분석기 (기본)"
+        self.device = "cpu"
+
+    def load_model(
+        self,
+        model_dir_or_id: str,
+        *,
+        device_preference: str = "auto",
+        max_length: int = 256,
+    ) -> None:
+        """Load a saved local checkpoint directory or Hugging Face model ID."""
+        import torch
+        from transformers import AutoModelForSequenceClassification, AutoTokenizer
+
+        target = str(model_dir_or_id).strip()
+        if not target:
+            raise ValueError("모델 경로 또는 Hugging Face 모델 이름을 입력하세요.")
+
+        resolved = resolve_device(device_preference)
+        tok = AutoTokenizer.from_pretrained(target)
+        model = AutoModelForSequenceClassification.from_pretrained(target)
+        model.to(resolved)
+        model.eval()
+
+        self._tokenizer = tok
+        self._model = model
+        self.mode = "model"
+        self.model_path = target
+        path_obj = Path(target)
+        self.model_name = path_obj.name if path_obj.exists() else target
+        self.device = resolved
+        self.max_length = max_length
+
+    def predict(
+        self,
+        texts: List[str],
+        *,
+        threshold: float = 0.5,
+        batch_size: int = 32,
+        progress_cb: Optional[Callable[[int, int], None]] = None,
+    ) -> List[PredictionItem]:
+        """Classify a list of sentences into 발화문(1) or 서술문(0)."""
+        cleaned_texts = [t.strip() for t in texts if t and t.strip()]
+        if not cleaned_texts:
+            return []
+
+        if not self.is_neural:
+            return self._predict_rule(cleaned_texts, threshold=threshold, progress_cb=progress_cb)
+        return self._predict_neural(
+            cleaned_texts,
+            threshold=threshold,
+            batch_size=batch_size,
+            progress_cb=progress_cb,
+        )
+
+    def _predict_rule(
+        self,
+        texts: List[str],
+        *,
+        threshold: float = 0.5,
+        progress_cb: Optional[Callable[[int, int], None]] = None,
+    ) -> List[PredictionItem]:
+        results: List[PredictionItem] = []
+        total = len(texts)
+        for i, text in enumerate(texts):
+            label, _, reason = auto_label_sentence(text, min_length=1)
+            if label == 1:
+                prob = 0.92 if reason == "인용 전달절 제거" else 0.85
+            elif label == 0:
+                prob = 0.15
+            else:
+                prob = 0.50
+
+            pred_id = 1 if prob >= threshold else 0
+            if label is None:
+                label_name = "미확정(규칙)"
+                confidence = 0.0
+            else:
+                label_name = LABEL_NAMES[pred_id]
+                confidence = abs(prob - 0.5) * 2.0
+
+            results.append(
+                PredictionItem(
+                    index=i + 1,
+                    text=text,
+                    prob_speech=prob,
+                    label_id=pred_id,
+                    label_name=label_name,
+                    confidence=confidence,
+                    source=f"규칙: {reason}",
+                )
+            )
+            if progress_cb:
+                progress_cb(i + 1, total)
+        return results
+
+    def _predict_neural(
+        self,
+        texts: List[str],
+        *,
+        threshold: float = 0.5,
+        batch_size: int = 32,
+        progress_cb: Optional[Callable[[int, int], None]] = None,
+    ) -> List[PredictionItem]:
+        import torch
+
+        assert self._model is not None and self._tokenizer is not None
+        results: List[PredictionItem] = []
+        total = len(texts)
+        done = 0
+
+        for start in range(0, total, batch_size):
+            batch = texts[start : start + batch_size]
+            enc = self._tokenizer(
+                batch,
+                return_tensors="pt",
+                padding=True,
+                truncation=True,
+                max_length=self.max_length,
+            )
+            enc = {k: v.to(self.device) for k, v in enc.items()}
+
+            with torch.no_grad():
+                logits = self._model(**enc).logits.float()
+                probs = logits.softmax(dim=-1)[:, 1].detach().cpu().tolist()
+
+            for offset, (text, prob) in enumerate(zip(batch, probs)):
+                pred_id = 1 if prob >= threshold else 0
+                conf = abs(prob - 0.5) * 2.0
+                results.append(
+                    PredictionItem(
+                        index=start + offset + 1,
+                        text=text,
+                        prob_speech=float(prob),
+                        label_id=pred_id,
+                        label_name=LABEL_NAMES[pred_id],
+                        confidence=float(conf),
+                        source=self.model_name,
+                    )
+                )
+
+            done += len(batch)
+            if progress_cb:
+                progress_cb(done, total)
+
+        return results
