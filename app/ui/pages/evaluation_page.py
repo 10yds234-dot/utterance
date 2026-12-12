@@ -67,14 +67,19 @@ class EvaluationPage(QWidget):
         title_col.addWidget(desc)
         header_row.addLayout(title_col, 1)
 
+        self.target_combo = QComboBox()
+        self.target_combo.addItems(["시험 분할셋", "전체 데이터셋"])
+        self.target_combo.setToolTip("평가에 사용할 데이터 범위")
+
         self.eval_progress = QProgressBar()
         self.eval_progress.setVisible(False)
         self.eval_progress.setFixedWidth(150)
 
-        self.run_eval_btn = QPushButton("현재 모델로 시험셋 평가")
+        self.run_eval_btn = QPushButton("현재 모델로 평가 실행")
         self.run_eval_btn.setProperty("class", "primary")
         self.run_eval_btn.clicked.connect(self._run_eval_current)
 
+        header_row.addWidget(self.target_combo)
         header_row.addWidget(self.eval_progress)
         header_row.addWidget(self.run_eval_btn)
         root.addLayout(header_row)
@@ -84,15 +89,15 @@ class EvaluationPage(QWidget):
         kpi_row.setSpacing(10)
         self.stat_acc = StatCard("Accuracy", "—", "정확도", accent_color=COLORS["accent"])
         self.stat_f1 = StatCard("F1 Score", "—", "발화문 기준", accent_color=COLORS["speech_fg"])
-        self.stat_loss = StatCard("Eval Loss", "—", "검증 손실")
+        self.stat_loss = StatCard("Eval Loss", "—", "Cross-Entropy")
         self.stat_wrong = StatCard("오분류 문장", "—", "0 / 0", accent_color=COLORS["danger_fg"])
-        self.stat_time = StatCard("학습 시간", "—", "소요 시간")
+        self.stat_total = StatCard("평가 대상", "—", "문장 수")
         for c in (
             self.stat_acc,
             self.stat_f1,
             self.stat_loss,
             self.stat_wrong,
-            self.stat_time,
+            self.stat_total,
         ):
             kpi_row.addWidget(c)
         root.addLayout(kpi_row)
@@ -123,7 +128,7 @@ class EvaluationPage(QWidget):
         tip_lbl = QLabel(
             "오류 분석 가이드:\n"
             "• '고확신 오분류 순'에서 확률이 0.0 또는 1.0에 가까운데 틀린 문장은 모델 오류보다 자동 라벨링 규칙이나 문장 분리 오류일 가능성이 높습니다.\n"
-            "• 예: [되었지요.—이렇게]처럼 줄표 앞 공백 누락으로 병합된 문장은 '데이터 전처리' 탭의 줄표 보정 옵션으로 해결됩니다.\n"
+            "• 예: [되었지요.—이렇게]처럼 줄표 앞 공백 누락으로 병합된 문장은 '2. 데이터 추론' 탭의 줄표 보정 옵션으로 해결됩니다.\n"
             "• '오분류 CSV 저장'은 Excel·Numbers에서 한글이 깨지지 않도록 UTF-8-SIG로 저장됩니다."
         )
         tip_lbl.setWordWrap(True)
@@ -193,25 +198,31 @@ class EvaluationPage(QWidget):
         root.addWidget(err_card, 1)
 
     def _sync_eval_button(self, *_args) -> None:
-        has_test = self.state.dataset is not None and not self.state.dataset.test_df.empty
+        has_data = self.state.dataset is not None and not self.state.dataset.full_df.empty
         running = self._eval_worker is not None and self._eval_worker.isRunning()
-        self.run_eval_btn.setEnabled(has_test and not running)
+        self.run_eval_btn.setEnabled(has_data and not running)
 
     def _run_eval_current(self) -> None:
         bundle = self.state.dataset
-        if bundle is None or bundle.test_df.empty:
-            QMessageBox.warning(self, "시험 데이터 없음", "먼저 데이터 전처리 탭에서 데이터셋을 불러오세요.")
+        if bundle is None or bundle.full_df.empty:
+            QMessageBox.warning(self, "데이터 없음", "먼저 '2. 데이터 추론' 탭에서 데이터 파일을 불러오세요.")
             return
+
+        use_full = self.target_combo.currentIndex() == 1
+        target_df = bundle.full_df if use_full or bundle.test_df.empty else bundle.test_df
+        split_label = "전체 데이터" if (use_full or bundle.test_df.empty) else "시험 분할"
 
         self.run_eval_btn.setEnabled(False)
         self.eval_progress.setVisible(True)
-        self.eval_progress.setRange(0, len(bundle.test_df))
+        self.eval_progress.setRange(0, len(target_df))
         self.eval_progress.setValue(0)
         self.state.status_message.emit(
-            f"'{self.state.classifier.model_name}' 모델로 시험 데이터({len(bundle.test_df):,}건) 평가 중..."
+            f"'{self.state.classifier.model_name}' 모델로 {split_label}({len(target_df):,}건) 평가 중..."
         )
 
-        self._eval_worker = EvaluationWorker(self.state.classifier, bundle.test_df)
+        self._eval_worker = EvaluationWorker(
+            self.state.classifier, target_df, split_label=split_label
+        )
         self._eval_worker.progress.connect(self._on_eval_progress)
         self._eval_worker.finished_ok.connect(self._on_eval_done)
         self._eval_worker.failed.connect(self._on_eval_failed)
@@ -252,10 +263,7 @@ class EvaluationPage(QWidget):
             "Cross-Entropy",
         )
         self.stat_wrong.set_value(f"{wrong_cnt:,}", f"/ {total_cnt:,} ({err_rate:.1f}%)")
-        self.stat_time.set_value(
-            f"{result.train_seconds / 60:.1f}분" if result.train_seconds is not None else "—",
-            f"{result.train_seconds:.1f}초" if result.train_seconds is not None else "단독 평가",
-        )
+        self.stat_total.set_value(f"{total_cnt:,}", result.split_label)
 
         self.cm_widget.set_matrix(result.confusion_matrix)
         self.summary_lbl.setText(result.summary_line)

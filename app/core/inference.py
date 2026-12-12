@@ -109,14 +109,27 @@ class StyleClassifier:
         threshold: float = 0.5,
         progress_cb: Optional[Callable[[int, int], None]] = None,
     ) -> List[PredictionItem]:
+        rule_prob_map = {
+            "인용 전달절 제거": 0.92,
+            "의문문": 0.90,
+            "추임새/감탄사": 0.88,
+            "발화 종결어미": 0.85,
+            "명사/체언 종결": 0.72,
+            "서술 종결어미": 0.15,
+        }
+
         results: List[PredictionItem] = []
         total = len(texts)
         for i, text in enumerate(texts):
-            label, _, reason = auto_label_sentence(text, min_length=1)
+            label, _, reason = auto_label_sentence(
+                text,
+                min_length=1,
+                label_noun_ending_as_speech=True,
+            )
             if label == 1:
-                prob = 0.92 if reason == "인용 전달절 제거" else 0.85
+                prob = rule_prob_map.get(reason, 0.82)
             elif label == 0:
-                prob = 0.15
+                prob = rule_prob_map.get(reason, 0.15)
             else:
                 prob = 0.50
 

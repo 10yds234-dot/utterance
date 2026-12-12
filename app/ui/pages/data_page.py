@@ -59,10 +59,10 @@ class DataPage(QWidget):
         # Header
         header = QVBoxLayout()
         header.setSpacing(3)
-        title = QLabel("데이터 전처리 · 자동 라벨링")
+        title = QLabel("데이터 추론 (파일 일괄 분류 · 검수)")
         title.setProperty("class", "page-title")
         desc = QLabel(
-            "국립국어원 JSON(WARW 등), TXT, CSV 파일을 불러와 문장 분리·인용 전달절 제거·발화문/서술문 자동 라벨링 및 층화 분할을 수행합니다."
+            "국립국어원 JSON(WARW 등), TXT, CSV 파일을 불러와 문장 분리 및 발화문/서술문 일괄 추론·라벨 검수를 수행합니다."
         )
         desc.setProperty("class", "page-desc")
         header.addWidget(title)
@@ -70,7 +70,7 @@ class DataPage(QWidget):
         root.addLayout(header)
 
         # 1. File & Preprocessing options card
-        cfg_card = SectionCard("데이터 소스 및 전처리 규칙")
+        cfg_card = SectionCard("데이터 파일 및 분류 규칙")
 
         file_row = QHBoxLayout()
         file_row.setSpacing(8)
@@ -78,7 +78,7 @@ class DataPage(QWidget):
         self.file_path_edit.setPlaceholderText("JSON (예: WARW2500010210.json), TXT, 또는 CSV 파일 경로")
         self.browse_btn = QPushButton("파일 선택...")
         self.browse_btn.clicked.connect(self._browse_file)
-        self.run_btn = QPushButton("전처리 실행")
+        self.run_btn = QPushButton("데이터 추론 실행")
         self.run_btn.setProperty("class", "primary")
         self.run_btn.clicked.connect(self._run_preprocess)
         file_row.addWidget(self.file_path_edit, 1)
@@ -98,11 +98,18 @@ class DataPage(QWidget):
         self.strip_report_cb = QCheckBox("인용 전달절 제거 후 발화문 라벨링")
         self.strip_report_cb.setChecked(True)
 
+        self.noun_speech_cb = QCheckBox("명사 종결 문장 발화문 분류")
+        self.noun_speech_cb.setChecked(True)
+        self.noun_speech_cb.setToolTip(
+            "'~다'로 끝나지 않는 한국어 명사/체언 종결 문장을 발화문(1)으로 자동 분류합니다."
+        )
+
         self.dedup_cb = QCheckBox("중복 문장 제거")
         self.dedup_cb.setChecked(True)
 
         opts_row1.addWidget(self.fix_dash_cb)
         opts_row1.addWidget(self.strip_report_cb)
+        opts_row1.addWidget(self.noun_speech_cb)
         opts_row1.addWidget(self.dedup_cb)
         opts_row1.addStretch(1)
         cfg_card.root_layout.addLayout(opts_row1)
@@ -266,6 +273,7 @@ class DataPage(QWidget):
             min_length=int(self.min_len_spin.value()),
             fix_dash_split=self.fix_dash_cb.isChecked(),
             strip_reporting_clause=self.strip_report_cb.isChecked(),
+            label_noun_ending_as_speech=self.noun_speech_cb.isChecked(),
             deduplicate=self.dedup_cb.isChecked(),
             test_size=float(self.test_ratio_spin.value()),
             seed=int(self.seed_spin.value()),

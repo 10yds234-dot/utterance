@@ -2,7 +2,7 @@
 ; Compile with: ISCC.exe packaging\windows_installer.iss
 
 #define MyAppName "Utterance Studio"
-#define MyAppVersion "0.1.0"
+#define MyAppVersion "0.2.0"
 #define MyAppPublisher "Utterance Studio"
 #define MyAppExeName "UtteranceStudio.exe"
 

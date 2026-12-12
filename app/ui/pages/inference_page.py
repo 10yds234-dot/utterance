@@ -67,10 +67,10 @@ class InferencePage(QWidget):
         # Page header
         header = QVBoxLayout()
         header.setSpacing(3)
-        title = QLabel("문체 분석 (발화문 · 서술문 추론)")
+        title = QLabel("문장 추론 (발화문 · 서술문)")
         title.setProperty("class", "page-title")
         desc = QLabel(
-            "학습된 KcBERT 모델 또는 내장 규칙 기반 분석기를 사용해 문장·문서의 발화문 확률과 문체를 판별합니다."
+            "저장된 KcBERT 모델 또는 규칙 기반 분석기로 입력한 문장·본문의 발화문 확률과 문체를 판별합니다."
         )
         desc.setProperty("class", "page-desc")
         header.addWidget(title)
@@ -161,7 +161,7 @@ class InferencePage(QWidget):
         self.progress_bar.setVisible(False)
         self.progress_bar.setFixedWidth(180)
 
-        self.run_btn = QPushButton("문체 분석 실행")
+        self.run_btn = QPushButton("문장 추론 실행")
         self.run_btn.setProperty("class", "primary")
         self.run_btn.setMinimumWidth(140)
         self.run_btn.clicked.connect(self._run_inference)

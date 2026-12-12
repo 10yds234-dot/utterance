@@ -15,26 +15,69 @@ from typing import List, Optional, Tuple
 import pandas as pd
 from sklearn.model_selection import train_test_split
 
+# 문장 끝 구두점/말줄임/따옴표 패턴
+TRAIL_PUNCT = r"""[.?!…~"'”’)\]\s]*$"""
+
 # 1. 인용 전달절 패턴 (제거 후 발화문으로 라벨링)
 REPORT_PAT = re.compile(
     r",?\s*(?:이)?(?:라고|하고)\s+[^.?!]{1,70}"
     r"(?:말했다|말했어요|말했지요|대답했다|물었다|덧붙였다|시작했다|이었다|"
-    r"이어\s*갔다|계속했다|끝냈다|속삭였다|소리쳤다)[.?!]?$"
+    r"이어\s*갔다|계속했다|끝냈다|속삭였다|소리쳤다)[.?!…~\"'”’)\]]?$"
 )
 
-# 2. 발화문(해요체·합쇼체·해체·하게체 등) 종결 패턴 — 서술문보다 먼저 검사
+# 2. 물음표 의문문 패턴
+QUESTION_MARK_END = re.compile(r"""\?["'”’)\]\s]*$""")
+
+# 3. 단독 추임새 · 감탄사 패턴 (예: 음?, 음., 흠..., 응, 어, 글쎄, 어머, 아이고 등)
+INTERJECTION_PAT = re.compile(
+    r"""^["'“‘(\[\s]*(?:"""
+    r"음+|으음+|흠+|응+|어+|아+|오+|와+|우와+|에+|에이+|에구+|어휴+|아휴+|"
+    r"어머나?|아이고|아이구|아이참|글쎄요?|그래요?|아니요?|네|예|"
+    r"여보세요|잠깐만?|잠시만|저기요?|있잖아요?|뭐|왜|어디|누구|언제|"
+    r"정말|진짜|설마|물론|그만|제발|미안|안녕|앗|헉|헐|휴|후|하+|"
+    r"아하|어라|잉|엥|참|자|저|야|얘|어이"
+    r""")""" + TRAIL_PUNCT
+)
+
+# 4. 발화문(해요체·합쇼체·해체·하게체·축약 구어체·연결 종결 등) 종결 패턴 — 서술문보다 먼저 검사
 SPEECH_END = re.compile(
-    r"(?:요|지요|죠|니다|까|나요|어|아|지|단다|구나|더구나|군|네|야|래|대|걸|게|세|소|오|니)[.?!]*$"
+    r"(?:"
+    # 기존 기본 종결어미 + 구어/의문/연결 종결
+    r"요|지요|죠|까|나요|어|아|지|단다|란다|구나|더구나|군|네|야|래|대|걸|게|세|소|오|니|"
+    # 사용자 추가 요청 종결어미 (~라, ~가, ~봐, ~면서, ~고, ~줘 등)
+    r"라|가|봐|면서|고|줘|"
+    # 축약 해체 · 명령 · 청유 · 구어 종결어미 (보여줘/해/돼/와/자/마/냐/나/거든/잖아/는데 등)
+    r"와|해|돼|자|마|놔|둬|써|서|켜|펴|쳐|져|셔|려|벼|내|채|배|새|깨|빼|떼|데|메|헤|예|"
+    r"냐|나|구|쇼|시오|십쇼|거든|잖아|는데|은데|던데|길래|려고|려구|는지|은지|던가|는가|은가|인가"
+    r")" + TRAIL_PUNCT
 )
 
-# 3. 서술문(해라체 평서문) 종결 패턴
-NARR_END = re.compile(r"다[.?!]*$")
+# 5. 서술문(해라체 평서문) 종결 패턴
+NARR_END = re.compile(r"다" + TRAIL_PUNCT)
+
+# 6. 한국어 명사/체언 종결 패턴 (서술문 '~다' 제외 후 검사)
+NOUN_END = re.compile(r"[가-힣]" + TRAIL_PUNCT)
 
 # 문장 분리 정규식
 SPLIT_FIX_DASH = re.compile(r"(?<=[.?!])(?:\s+|(?=[—―]))")
 SPLIT_ORIGINAL = re.compile(r"(?<=[.?!])\s+")
 
 LABEL_NAMES = {0: "서술문", 1: "발화문"}
+
+
+def _ends_with_hapsyo_nida(sentence: str) -> bool:
+    """Detect 합쇼체 '-습니다/-ㅂ니다' while excluding 서술문 '아니다/다니다/지니다'."""
+    core = re.sub(TRAIL_PUNCT, "", sentence)
+    if not core.endswith("니다") or len(core) < 3:
+        return False
+    prev_char = core[-3]
+    if prev_char == "습":
+        return True
+    code = ord(prev_char)
+    if 0xAC00 <= code <= 0xD7A3:
+        # 한글 종성 'ㅂ'의 인덱스는 17 (예: 합/입/갑/봅/됩/줍/옵/냅 등)
+        return (code - 0xAC00) % 28 == 17
+    return False
 
 SAMPLE_SENTENCES: List[str] = [
     "나는 어두운 정거장 대합실에 앉아 오랫동안 시계를 올려다보았다.",
@@ -51,6 +94,7 @@ class PreprocessConfig:
     min_length: int = 10
     fix_dash_split: bool = True
     strip_reporting_clause: bool = True
+    label_noun_ending_as_speech: bool = True
     deduplicate: bool = True
     test_size: float = 0.2
     seed: int = 42
@@ -115,8 +159,9 @@ def auto_label_sentence(
     *,
     min_length: int = 10,
     strip_reporting_clause: bool = True,
+    label_noun_ending_as_speech: bool = True,
 ) -> Tuple[Optional[int], str, str]:
-    """Classify a single sentence using the original heuristic rules.
+    """Classify a single sentence using the heuristic rules.
 
     Returns:
         (label, processed_sentence, rule_source)
@@ -135,11 +180,25 @@ def auto_label_sentence(
             return 1, cleaned, "인용 전달절 제거"
         return None, cleaned, "전달절 제거 후 길이 미만"
 
-    # (2) 일반 문장 -> 종결어미로 분류
-    if SPEECH_END.search(s):
+    # (2) 단독 추임새 · 감탄사 (예: 음?, 음., 흠..., 응, 글쎄 등) -> 발화문(1)
+    if INTERJECTION_PAT.match(s):
+        return 1, s, "추임새/감탄사"
+
+    # (3) 물음표(?)로 끝나는 의문문 -> 발화문(1)
+    if QUESTION_MARK_END.search(s):
+        return 1, s, "의문문"
+
+    # (4) 합쇼체(-습니다/-ㅂ니다) 및 확장 발화 종결어미 -> 발화문(1)
+    if _ends_with_hapsyo_nida(s) or SPEECH_END.search(s):
         return 1, s, "발화 종결어미"
+
+    # (5) 서술문(해라체 평서문 ~다) -> 서술문(0)
     if NARR_END.search(s):
         return 0, s, "서술 종결어미"
+
+    # (6) 서술문(~다)이 아닌 한국어 명사/체언 종결 문장 -> 발화문(1)
+    if label_noun_ending_as_speech and NOUN_END.search(s):
+        return 1, s, "명사/체언 종결"
 
     return None, s, "미분류"
 
@@ -277,6 +336,7 @@ def load_and_preprocess(
             s,
             min_length=cfg.min_length,
             strip_reporting_clause=cfg.strip_reporting_clause,
+            label_noun_ending_as_speech=cfg.label_noun_ending_as_speech,
         )
         if label is not None:
             records.append(

@@ -56,11 +56,9 @@ png_icon = ICON_DIR / "app_icon.png"
 if png_icon.exists():
     datas.append((str(png_icon), "packaging/icons"))
 
-# Required package metadata (transformers/datasets check importlib.metadata at import time)
+# Required package metadata (transformers checks importlib.metadata at import time)
 for meta_pkg in (
     "transformers",
-    "datasets",
-    "accelerate",
     "huggingface-hub",
     "tokenizers",
     "safetensors",
@@ -74,16 +72,12 @@ for meta_pkg in (
     "pandas",
     "scipy",
     "scikit-learn",
-    "pyarrow",
-    "xxhash",
-    "dill",
-    "multiprocess",
     "PySide6",
 ):
     datas += safe_copy_metadata(meta_pkg)
 
-# Data files (certificates, tokenizers, sklearn/transformers auxiliary assets)
-for data_pkg in ("certifi", "transformers", "datasets", "tokenizers"):
+# Data files (certificates, tokenizers, transformers auxiliary assets)
+for data_pkg in ("certifi", "transformers", "tokenizers"):
     datas += safe_collect_data(data_pkg)
 
 hiddenimports = [
@@ -104,12 +98,12 @@ hiddenimports = [
     "transformers.models.electra.tokenization_electra_fast",
     "transformers.models.roberta",
     "transformers.models.xlm_roberta",
-    "transformers.data.data_collator",
-    "datasets.packaged_modules",
-    "pyarrow.vendored.version",
 ]
 
 excludes = [
+    "datasets",
+    "accelerate",
+    "pyarrow",
     "tkinter",
     "matplotlib",
     "IPython",
@@ -189,8 +183,8 @@ else:
             bundle_identifier="com.utterance.studio",
             info_plist={
                 "CFBundleDisplayName": "Utterance Studio",
-                "CFBundleShortVersionString": "0.1.0",
-                "CFBundleVersion": "0.1.0",
+                "CFBundleShortVersionString": "0.2.0",
+                "CFBundleVersion": "0.2.0",
                 "NSHighResolutionCapable": True,
                 "LSMinimumSystemVersion": "12.0",
             },

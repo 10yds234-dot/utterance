@@ -177,7 +177,7 @@ class ConfusionMatrixWidget(QWidget):
             p.drawText(
                 rect,
                 Qt.AlignmentFlag.AlignCenter,
-                "평가 결과가 없습니다.\n모델 학습 후 또는 저장된 모델로 평가를 실행하세요.",
+                "평가 결과가 없습니다.\n'2. 데이터 추론'에서 데이터를 불러온 뒤 평가를 실행하세요.",
             )
             return
 

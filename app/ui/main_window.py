@@ -1,16 +1,14 @@
-"""Main desktop application window with sidebar navigation and stacked pages."""
+"""Main desktop application window with 3-tab sidebar navigation."""
 
 from __future__ import annotations
 
 from typing import List, Optional
 
-from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
     QMainWindow,
-    QMessageBox,
     QPushButton,
     QStackedWidget,
     QStatusBar,
@@ -23,7 +21,6 @@ from app.state import AppState
 from app.ui.pages.data_page import DataPage
 from app.ui.pages.evaluation_page import EvaluationPage
 from app.ui.pages.inference_page import InferencePage
-from app.ui.pages.training_page import TrainingPage
 
 
 class MainWindow(QMainWindow):
@@ -31,7 +28,7 @@ class MainWindow(QMainWindow):
 
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("Utterance Studio — 발화문 · 서술문 문체 분석 워크벤치")
+        self.setWindowTitle("Utterance Studio — 발화문 · 서술문 추론 분석기")
         self.resize(1280, 840)
         self.setMinimumSize(1020, 680)
 
@@ -62,18 +59,17 @@ class MainWindow(QMainWindow):
         # Brand header
         brand_title = QLabel("Utterance Studio")
         brand_title.setObjectName("AppTitle")
-        brand_sub = QLabel("발화문 · 서술문 KcBERT 워크벤치")
+        brand_sub = QLabel("발화문 · 서술문 추론 분석기")
         brand_sub.setObjectName("AppSubtitle")
         side_layout.addWidget(brand_title)
         side_layout.addWidget(brand_sub)
         side_layout.addSpacing(18)
 
-        # Navigation buttons
+        # Navigation buttons (3 focused tabs)
         nav_specs = [
-            ("1. 문체 분석 (추론)", 0),
-            ("2. 데이터 전처리", 1),
-            ("3. 모델 학습", 2),
-            ("4. 평가 · 오류 분석", 3),
+            ("1. 문장 추론", 0),
+            ("2. 데이터 추론", 1),
+            ("3. 평가 · 오류 분석", 2),
         ]
         for label, idx in nav_specs:
             btn = QPushButton(label)
@@ -124,12 +120,10 @@ class MainWindow(QMainWindow):
         self.stack = QStackedWidget()
         self.inference_page = InferencePage(self.state)
         self.data_page = DataPage(self.state)
-        self.training_page = TrainingPage(self.state)
         self.eval_page = EvaluationPage(self.state)
 
         self.stack.addWidget(self.inference_page)
         self.stack.addWidget(self.data_page)
-        self.stack.addWidget(self.training_page)
         self.stack.addWidget(self.eval_page)
 
         layout.addWidget(self.stack, 1)
@@ -137,16 +131,12 @@ class MainWindow(QMainWindow):
         # Bottom status bar
         status_bar = QStatusBar()
         self.setStatusBar(status_bar)
-        status_bar.showMessage("준비 완료 — 문장을 입력하거나 데이터셋을 불러오세요.")
+        status_bar.showMessage("준비 완료 — 문장을 입력하거나 데이터 파일을 불러오세요.")
 
     def _connect_signals(self) -> None:
         self.state.status_message.connect(self.statusBar().showMessage)
         self.state.model_changed.connect(self._on_model_changed)
         self.state.dataset_changed.connect(self._on_dataset_changed)
-
-        self.training_page.request_open_data_page.connect(lambda: self._select_page(1))
-        self.training_page.request_open_eval_page.connect(lambda: self._select_page(3))
-        self.training_page.model_saved_ready.connect(self.inference_page.load_model_from_path)
 
     def _select_page(self, index: int) -> None:
         self.stack.setCurrentIndex(index)
@@ -166,19 +156,5 @@ class MainWindow(QMainWindow):
             self.side_data_lbl.setText("미로드")
         else:
             self.side_data_lbl.setText(
-                f"{len(bundle.full_df):,}건 (학습 {len(bundle.train_df):,} / 시험 {len(bundle.test_df):,})"
+                f"{len(bundle.full_df):,}건 (시험 {len(bundle.test_df):,}건)"
             )
-
-    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802
-        if self.training_page.is_training:
-            reply = QMessageBox.question(
-                self,
-                "학습 진행 중",
-                "현재 모델 학습이 진행 중입니다. 정말 앱을 종료하시겠습니까?",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
-            )
-            if reply != QMessageBox.StandardButton.Yes:
-                event.ignore()
-                return
-        event.accept()

@@ -79,15 +79,37 @@ class TestPreprocessing(unittest.TestCase):
 
     def test_rule_based_inference(self) -> None:
         clf = StyleClassifier()
-        items = clf.predict(
-            [
-                "그날 저녁 우리가 나눈 이야기는 아직도 생생하게 기억나요.",
-                "그것은 이미 오래전에 결정된 사안이다.",
-            ]
-        )
-        self.assertEqual(len(items), 2)
-        self.assertEqual(items[0].label_id, 1)
-        self.assertEqual(items[1].label_id, 0)
+        speech_cases = [
+            "그날 저녁 우리가 나눈 이야기는 아직도 생생하게 기억나요.",
+            "음?",
+            "음.",
+            "이게 정말 사실인가?",
+            "벌써 다 끝났다?",
+            "빨리 이쪽으로 와라.",
+            "나 먼저 집에 가.",
+            "이것 좀 봐",
+            "아무 말도 안 하면서",
+            "내일 다시 만나자고.",
+            "됐어, 네 그림이나 보여줘.",
+            "정말 좋은 생각.",
+            "네 그림.",
+            "감사합니다.",
+        ]
+        narration_cases = [
+            "그것은 이미 오래전에 결정된 사안이다.",
+            "그것은 사실이 아니다.",
+            "나는 어두운 정거장 대합실에 앉아 오랫동안 시계를 올려다보았다.",
+        ]
+
+        speech_items = clf.predict(speech_cases)
+        for item in speech_items:
+            self.assertEqual(item.label_id, 1, f"Expected 발화문 for: {item.text}")
+            self.assertEqual(item.label_name, "발화문", f"Unexpected label for: {item.text}")
+
+        narr_items = clf.predict(narration_cases)
+        for item in narr_items:
+            self.assertEqual(item.label_id, 0, f"Expected 서술문 for: {item.text}")
+            self.assertEqual(item.label_name, "서술문", f"Unexpected label for: {item.text}")
 
 
 if __name__ == "__main__":
