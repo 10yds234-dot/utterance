@@ -19,6 +19,9 @@ from app.core.rules import (
     DEFAULT_RULES,
     NOUN_END,
     QUESTION_MARK_END,
+    QUOTED_UTT_PAT,
+    STRUCTURAL_HEADING_PAT,
+    TERMINAL_PUNCT_END,
     TRAIL_PUNCT,
     ClassificationRules,
     CompiledRules,
@@ -36,7 +39,10 @@ NARR_END = _DEFAULT_COMPILED.narr_end_pat
 SPLIT_FIX_DASH = re.compile(r"(?<=[.?!])(?:\s+|(?=[—―]))")
 SPLIT_ORIGINAL = re.compile(r"(?<=[.?!])\s+")
 
-LABEL_NAMES = {0: "서술문", 1: "발화문"}
+LABEL_NAMES = {0: "서술문", 1: "발화문", 2: "비문장"}
+
+# 번호 목록(1. / 2) / (1) / ①)이지만 뒤가 완전한 서술/발화 문장인 경우를 구분하기 위한 패턴
+_NUMBERED_LIST_PREFIX = re.compile(r"^(?:\d+(?:\.\d+)*\s*[.)]|[(\[]\d+[)\]]|[①-⑳]|[IVXLCDM]+\.)\s+")
 
 
 def _ends_with_hapsyo_nida(sentence: str) -> bool:
@@ -100,10 +106,28 @@ class DatasetBundle:
         return int((self.full_df["label"] == 0).sum())
 
     @property
+    def non_sentence_count(self) -> int:
+        if self.full_df.empty:
+            return 0
+        return int((self.full_df["label"] == 2).sum())
+
+    @property
     def speech_ratio(self) -> float:
         if self.full_df.empty:
             return 0.0
-        return float(self.full_df["label"].mean())
+        return float((self.full_df["label"] == 1).mean())
+
+    @property
+    def narration_ratio(self) -> float:
+        if self.full_df.empty:
+            return 0.0
+        return float((self.full_df["label"] == 0).mean())
+
+    @property
+    def non_sentence_ratio(self) -> float:
+        if self.full_df.empty:
+            return 0.0
+        return float((self.full_df["label"] == 2).mean())
 
 
 def split_sentences(
@@ -138,11 +162,20 @@ def auto_label_sentence(
     rules: Optional[ClassificationRules] = None,
     compiled: Optional[CompiledRules] = None,
 ) -> Tuple[Optional[int], str, str]:
-    """Classify a single sentence using the active heuristic rules.
+    """Classify a single line/sentence into 서술문(0), 발화문(1), 비문장(2), or None.
 
-    Returns:
-        (label, processed_sentence, rule_source)
-        where label is 1 (발화문), 0 (서술문), or None (미분류).
+    Priority order:
+      1. 표제 · 장/절 · 번호 항목 -> 비문장(2)
+      2. 인용 전달절 제거 -> 발화문(1)
+      3. 단독 추임새 · 감탄사 -> 발화문(1)
+      4. 물음표(?) 의문문 -> 발화문(1)
+      5. 합쇼체(-습니다/-ㅂ니다) · 발화 종결어미 -> 발화문(1)
+      6. 서술문 종결어미(~다) -> 서술문(0)
+      7. 명사/단어 종결 구분:
+         7-A. 명사형 서술 종결(~함./~임./~됨. 등) -> 서술문(0)
+         7-B. 따옴표 인용 또는 대화·호칭·구어 단서 + 문장부호 -> 발화문(1)
+         7-C. 문장부호 없는 명사구/표제 -> 비문장(2)
+         7-D. 문장부호 있는 단어/명사 단문('침묵.', '어둠.') -> 서술문(0)
     """
     active_rules = rules if rules is not None else DEFAULT_RULES
     comp = (
@@ -156,8 +189,8 @@ def auto_label_sentence(
         if strip_reporting_clause is None
         else strip_reporting_clause
     )
-    use_noun = (
-        active_rules.enable_noun_ending_as_speech
+    use_dialogue_noun = (
+        active_rules.enable_dialogue_noun_speech
         if label_noun_ending_as_speech is None
         else label_noun_ending_as_speech
     )
@@ -166,7 +199,22 @@ def auto_label_sentence(
     if len(s) < min_length:
         return None, s, "길이 미만"
 
-    # (1) 인용 전달절이 붙은 문장 -> 전달절 제거 후 발화문(1)
+    # (1) 장/절 표제 · 번호 항목 · 표제 키워드 -> 비문장(2)
+    if active_rules.enable_heading_non_sentence:
+        if comp.heading_kw_pat is not None and comp.heading_kw_pat.match(s):
+            return 2, s, "표제/항목"
+        if STRUCTURAL_HEADING_PAT.match(s):
+            # 번호 목록(1. ...)이 완전한 서술/발화 문장인 경우는 제외하고 표제/항목만 비문장 처리
+            is_numbered_sentence = _NUMBERED_LIST_PREFIX.match(s) and (
+                QUESTION_MARK_END.search(s)
+                or (active_rules.enable_hapsyo_nida and _ends_with_hapsyo_nida(s))
+                or (comp.speech_end_pat is not None and comp.speech_end_pat.search(s))
+                or (comp.narr_end_pat is not None and comp.narr_end_pat.search(s))
+            )
+            if not is_numbered_sentence:
+                return 2, s, "표제/항목"
+
+    # (2) 인용 전달절이 붙은 문장 -> 전달절 제거 후 발화문(1)
     if use_report and comp.report_pat is not None and comp.report_pat.search(s):
         cleaned = comp.report_pat.sub("", s).rstrip(", ").strip()
         if len(cleaned) >= min_length:
@@ -175,7 +223,7 @@ def auto_label_sentence(
             return 1, cleaned, "인용 전달절 제거"
         return None, cleaned, "전달절 제거 후 길이 미만"
 
-    # (2) 단독 추임새 · 감탄사 (예: 음?, 음., 흠..., 응, 글쎄 등) -> 발화문(1)
+    # (3) 단독 추임새 · 감탄사 (예: 음?, 음., 흠..., 응, 글쎄 등) -> 발화문(1)
     if (
         active_rules.enable_interjection
         and comp.interjection_pat is not None
@@ -183,23 +231,49 @@ def auto_label_sentence(
     ):
         return 1, s, "추임새/감탄사"
 
-    # (3) 물음표(?)로 끝나는 의문문 -> 발화문(1)
+    # (4) 물음표(?)로 끝나는 의문문 -> 발화문(1)
     if active_rules.enable_question_mark and QUESTION_MARK_END.search(s):
         return 1, s, "의문문"
 
-    # (4) 합쇼체(-습니다/-ㅂ니다) 및 확장 발화 종결어미 -> 발화문(1)
+    # (5) 합쇼체(-습니다/-ㅂ니다) 및 확장 발화 종결어미 -> 발화문(1)
     if (active_rules.enable_hapsyo_nida and _ends_with_hapsyo_nida(s)) or (
         comp.speech_end_pat is not None and comp.speech_end_pat.search(s)
     ):
         return 1, s, "발화 종결어미"
 
-    # (5) 서술문 종결어미(기본 ~다) -> 서술문(0)
+    # (6) 서술문 종결어미(기본 ~다) -> 서술문(0)
     if comp.narr_end_pat is not None and comp.narr_end_pat.search(s):
         return 0, s, "서술 종결어미"
 
-    # (6) 서술문이 아닌 한국어 명사/체언 종결 문장 -> 발화문(1)
-    if use_noun and NOUN_END.search(s):
-        return 1, s, "명사/체언 종결"
+    # (7) 명사 · 단어 종결 구분
+    has_terminal_punct = bool(TERMINAL_PUNCT_END.search(s))
+
+    # (7-A) 명사형 서술 종결(~함., ~임., ~됨., ~없음. 등 + 문장부호) -> 서술문(0)
+    if (
+        active_rules.enable_noun_narration
+        and comp.noun_narr_end_pat is not None
+        and comp.noun_narr_end_pat.search(s)
+    ):
+        return 0, s, "명사형 서술문"
+
+    # (7-B) 따옴표로 감싼 발화 또는 대화·호칭·구어 단서가 있는 명사 종결 문장 -> 발화문(1)
+    if use_dialogue_noun and NOUN_END.search(s):
+        if QUOTED_UTT_PAT.match(s):
+            return 1, s, "대화·구어 명사 종결"
+        if (
+            has_terminal_punct
+            and comp.dialogue_cue_pat is not None
+            and comp.dialogue_cue_pat.search(s)
+        ):
+            return 1, s, "대화·구어 명사 종결"
+
+    # (7-C) 문장부호 없이 끝나는 명사구/표제 -> 비문장(2)
+    if active_rules.enable_bare_noun_non_sentence and not has_terminal_punct and NOUN_END.search(s):
+        return 2, s, "문장부호 없는 명사구/표제"
+
+    # (7-D) 문장부호(마침표·느낌표 등)가 있는 단어/명사 단문 ('침묵.', '어둠.') -> 서술문(0)
+    if active_rules.enable_word_narration and has_terminal_punct and NOUN_END.search(s):
+        return 0, s, "단어/명사형 서술문"
 
     return None, s, "미분류"
 

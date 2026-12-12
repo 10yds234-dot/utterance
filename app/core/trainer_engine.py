@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import traceback
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import List, Optional
 
 import numpy as np
@@ -12,6 +12,7 @@ from PySide6.QtCore import QThread, Signal
 from sklearn.metrics import accuracy_score, confusion_matrix, f1_score, log_loss
 
 from app.core.inference import StyleClassifier
+from app.core.preprocessing import LABEL_NAMES
 
 
 @dataclass
@@ -20,11 +21,12 @@ class EvaluationResult:
     accuracy: float
     f1: float
     eval_loss: Optional[float]
-    confusion_matrix: List[List[int]]  # [[TN, FP], [FN, TP]]
+    confusion_matrix: List[List[int]]
     predictions_df: pd.DataFrame
     summary_line: str
     saved_dir: Optional[str] = None
     split_label: str = "시험 분할"
+    class_labels: List[str] = field(default_factory=lambda: ["서술문 (0)", "발화문 (1)"])
 
 
 class ModelLoadWorker(QThread):
@@ -123,16 +125,28 @@ class EvaluationWorker(QThread):
             probs = np.array([it.prob_speech for it in items], dtype=float)
             preds = np.array([it.label_id for it in items], dtype=int)
 
-            acc = float(accuracy_score(y_true, preds))
-            f1 = float(f1_score(y_true, preds, zero_division=0))
-            cm = confusion_matrix(y_true, preds, labels=[0, 1]).tolist()
+            has_non_sent = bool((y_true == 2).any() or (preds == 2).any())
+            label_ids = [0, 1, 2] if has_non_sent else [0, 1]
+            class_labels = [f"{LABEL_NAMES[i]} ({i})" for i in label_ids]
 
-            clipped = np.clip(probs, 1e-6, 1.0 - 1e-6)
-            loss_val: Optional[float]
-            try:
-                loss_val = float(log_loss(y_true, clipped, labels=[0, 1]))
-            except ValueError:
-                loss_val = None
+            acc = float(accuracy_score(y_true, preds))
+            f1 = float(
+                f1_score(
+                    y_true,
+                    preds,
+                    average="macro" if has_non_sent else "binary",
+                    zero_division=0,
+                )
+            )
+            cm = confusion_matrix(y_true, preds, labels=label_ids).tolist()
+
+            loss_val: Optional[float] = None
+            if not has_non_sent:
+                clipped = np.clip(probs, 1e-6, 1.0 - 1e-6)
+                try:
+                    loss_val = float(log_loss(y_true, clipped, labels=[0, 1]))
+                except ValueError:
+                    loss_val = None
 
             res_df = self._eval_df.copy()
             res_df["pred"] = preds
@@ -140,9 +154,10 @@ class EvaluationWorker(QThread):
             res_df["confidence"] = np.round(np.abs(probs - 0.5), 4)
             res_df["is_wrong"] = res_df["pred"] != res_df["label"]
 
+            f1_tag = "macro_f1" if has_non_sent else "f1"
             summary = (
                 f"MODEL={self._classifier.model_name} | TARGET={self._split_label} | "
-                f"N_EVAL={len(res_df)} | accuracy={acc:.4f} | f1={f1:.4f}"
+                f"N_EVAL={len(res_df)} | accuracy={acc:.4f} | {f1_tag}={f1:.4f}"
             )
             result = EvaluationResult(
                 model_name=self._classifier.model_name,
@@ -154,6 +169,7 @@ class EvaluationWorker(QThread):
                 summary_line=summary,
                 saved_dir=self._classifier.model_path,
                 split_label=self._split_label,
+                class_labels=class_labels,
             )
             self.finished_ok.emit(result)
         except Exception as exc:

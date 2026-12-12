@@ -35,8 +35,8 @@ class AppState(QObject):
         self.dataset_changed.emit(bundle)
         if bundle is not None:
             self.status_message.emit(
-                f"데이터셋 로드됨: {len(bundle.full_df):,}개 문장 "
-                f"(발화문 {bundle.speech_count:,} / 서술문 {bundle.narration_count:,})"
+                f"데이터셋 로드됨: {len(bundle.full_df):,}개 항목 "
+                f"(발화문 {bundle.speech_count:,} / 서술문 {bundle.narration_count:,} / 비문장 {bundle.non_sentence_count:,})"
             )
 
     def notify_model_changed(self) -> None:

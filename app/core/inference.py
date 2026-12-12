@@ -120,8 +120,12 @@ class StyleClassifier:
             "의문문": 0.90,
             "추임새/감탄사": 0.88,
             "발화 종결어미": 0.85,
-            "명사/체언 종결": 0.72,
+            "대화·구어 명사 종결": 0.78,
             "서술 종결어미": 0.15,
+            "명사형 서술문": 0.18,
+            "단어/명사형 서술문": 0.22,
+            "표제/항목": 0.05,
+            "문장부호 없는 명사구/표제": 0.08,
         }
 
         compiled = self.rules.compile()
@@ -134,20 +138,26 @@ class StyleClassifier:
                 rules=self.rules,
                 compiled=compiled,
             )
-            if label == 1:
+            if label == 2:
+                prob = rule_prob_map.get(reason, 0.05)
+                pred_id = 2
+                label_name = LABEL_NAMES[2]
+                confidence = 0.88 if reason == "표제/항목" else 0.76
+            elif label == 1:
                 prob = rule_prob_map.get(reason, 0.82)
-            elif label == 0:
-                prob = rule_prob_map.get(reason, 0.15)
-            else:
-                prob = 0.50
-
-            pred_id = 1 if prob >= threshold else 0
-            if label is None:
-                label_name = "미확정(규칙)"
-                confidence = 0.0
-            else:
+                pred_id = 1 if prob >= threshold else 0
                 label_name = LABEL_NAMES[pred_id]
                 confidence = abs(prob - 0.5) * 2.0
+            elif label == 0:
+                prob = rule_prob_map.get(reason, 0.15)
+                pred_id = 1 if prob >= threshold else 0
+                label_name = LABEL_NAMES[pred_id]
+                confidence = abs(prob - 0.5) * 2.0
+            else:
+                prob = 0.50
+                pred_id = 1 if prob >= threshold else 0
+                label_name = "미확정(규칙)"
+                confidence = 0.0
 
             results.append(
                 PredictionItem(
@@ -192,18 +202,29 @@ class StyleClassifier:
 
             with torch.no_grad():
                 logits = self._model(**enc).logits.float()
-                probs = logits.softmax(dim=-1)[:, 1].detach().cpu().tolist()
+                probs_all = logits.softmax(dim=-1).detach().cpu().tolist()
 
-            for offset, (text, prob) in enumerate(zip(batch, probs)):
-                pred_id = 1 if prob >= threshold else 0
-                conf = abs(prob - 0.5) * 2.0
+            for offset, (text, row_probs) in enumerate(zip(batch, probs_all)):
+                num_classes = len(row_probs)
+                prob_speech = float(row_probs[1]) if num_classes >= 2 else 0.0
+                if num_classes == 2:
+                    pred_id = 1 if prob_speech >= threshold else 0
+                    conf = abs(prob_speech - 0.5) * 2.0
+                else:
+                    pred_id = int(max(range(num_classes), key=lambda k: row_probs[k]))
+                    conf = float(row_probs[pred_id])
+
+                label_name = LABEL_NAMES.get(
+                    pred_id,
+                    str(getattr(self._model.config, "id2label", {}).get(pred_id, pred_id)),
+                )
                 results.append(
                     PredictionItem(
                         index=start + offset + 1,
                         text=text,
-                        prob_speech=float(prob),
+                        prob_speech=prob_speech,
                         label_id=pred_id,
-                        label_name=LABEL_NAMES[pred_id],
+                        label_name=label_name,
                         confidence=float(conf),
                         source=self.model_name,
                     )

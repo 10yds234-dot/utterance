@@ -69,10 +69,10 @@ class InferencePage(QWidget):
         # Page header
         header = QVBoxLayout()
         header.setSpacing(3)
-        title = QLabel("문장 추론 (발화문 · 서술문)")
+        title = QLabel("문장 추론 (발화문 · 서술문 · 비문장)")
         title.setProperty("class", "page-title")
         desc = QLabel(
-            "저장된 KcBERT 모델 또는 규칙 기반 분석기로 입력한 문장·본문의 발화문 확률과 문체를 판별합니다."
+            "저장된 KcBERT 모델 또는 규칙 기반 분석기로 입력한 문장·본문을 발화문(1)·서술문(0)·비문장(2)으로 판별합니다."
         )
         desc.setProperty("class", "page-desc")
         header.addWidget(title)
@@ -194,17 +194,26 @@ class InferencePage(QWidget):
         # KPI strip
         kpi_row = QHBoxLayout()
         kpi_row.setSpacing(10)
-        self.stat_total = StatCard("분석 문장", "0", "문장")
+        self.stat_total = StatCard("분석 항목", "0", "총 추출")
         self.stat_speech = StatCard(
             "발화문 (1)", "0", "0.0%", accent_color=COLORS["speech_fg"]
         )
         self.stat_narr = StatCard(
             "서술문 (0)", "0", "0.0%", accent_color=COLORS["narration_fg"]
         )
+        self.stat_nonsent = StatCard(
+            "비문장 (2)", "0", "0.0%", accent_color=COLORS["non_sent_fg"]
+        )
         self.stat_mean = StatCard(
             "평균 발화 확률", "—", "P(발화문)", accent_color=COLORS["accent"]
         )
-        for card in (self.stat_total, self.stat_speech, self.stat_narr, self.stat_mean):
+        for card in (
+            self.stat_total,
+            self.stat_speech,
+            self.stat_narr,
+            self.stat_nonsent,
+            self.stat_mean,
+        ):
             kpi_row.addWidget(card)
         result_card.root_layout.addLayout(kpi_row)
 
@@ -216,12 +225,17 @@ class InferencePage(QWidget):
             f"font-size: 11.5px; font-weight: 600; color: {COLORS['speech_fg']};"
         )
         self.prop_bar = ProportionBar()
-        self.prop_right_lbl = QLabel("서술문 0%")
-        self.prop_right_lbl.setStyleSheet(
+        self.prop_mid_lbl = QLabel("서술문 0%")
+        self.prop_mid_lbl.setStyleSheet(
             f"font-size: 11.5px; font-weight: 600; color: {COLORS['narration_fg']};"
+        )
+        self.prop_right_lbl = QLabel("비문장 0%")
+        self.prop_right_lbl.setStyleSheet(
+            f"font-size: 11.5px; font-weight: 600; color: {COLORS['non_sent_fg']};"
         )
         prop_row.addWidget(self.prop_left_lbl)
         prop_row.addWidget(self.prop_bar, 1)
+        prop_row.addWidget(self.prop_mid_lbl)
         prop_row.addWidget(self.prop_right_lbl)
         result_card.root_layout.addLayout(prop_row)
 
@@ -398,19 +412,26 @@ class InferencePage(QWidget):
 
     def _render_results(self, items: List[PredictionItem]) -> None:
         total = len(items)
-        speech_cnt = sum(1 for it in items if it.label_id == 1)
-        narr_cnt = total - speech_cnt
+        speech_cnt = sum(1 for it in items if it.label_id == 1 and it.label_name == "발화문")
+        narr_cnt = sum(1 for it in items if it.label_id == 0 and it.label_name == "서술문")
+        nonsent_cnt = sum(1 for it in items if it.label_id == 2 or it.label_name == "비문장")
         speech_ratio = (speech_cnt / total) if total else 0.0
+        narr_ratio = (narr_cnt / total) if total else 0.0
+        nonsent_ratio = (nonsent_cnt / total) if total else 0.0
         mean_prob = (sum(it.prob_speech for it in items) / total) if total else 0.0
 
-        self.stat_total.set_value(f"{total:,}", "추출 문장")
+        self.stat_total.set_value(f"{total:,}", "총 추출")
         self.stat_speech.set_value(f"{speech_cnt:,}", f"{speech_ratio * 100:.1f}%")
-        self.stat_narr.set_value(f"{narr_cnt:,}", f"{(1.0 - speech_ratio) * 100:.1f}%")
+        self.stat_narr.set_value(f"{narr_cnt:,}", f"{narr_ratio * 100:.1f}%")
+        self.stat_nonsent.set_value(f"{nonsent_cnt:,}", f"{nonsent_ratio * 100:.1f}%")
         self.stat_mean.set_value(f"{mean_prob:.3f}", "평균 P(발화문)")
 
         self.prop_left_lbl.setText(f"발화문 {speech_ratio * 100:.1f}%")
-        self.prop_right_lbl.setText(f"서술문 {(1.0 - speech_ratio) * 100:.1f}%")
-        self.prop_bar.set_ratio(speech_ratio, has_data=total > 0)
+        self.prop_mid_lbl.setText(f"서술문 {narr_ratio * 100:.1f}%")
+        self.prop_right_lbl.setText(f"비문장 {nonsent_ratio * 100:.1f}%")
+        self.prop_bar.set_ratios(
+            speech_ratio, narr_ratio, nonsent_ratio, has_data=total > 0
+        )
 
         # Populate table
         self.result_table.setRowCount(total)
@@ -426,11 +447,15 @@ class InferencePage(QWidget):
             elif it.label_name == "서술문":
                 lbl_item.setBackground(QColor(COLORS["narration_bg"]))
                 lbl_item.setForeground(QColor(COLORS["narration_fg"]))
+            elif it.label_name == "비문장":
+                lbl_item.setBackground(QColor(COLORS["non_sent_bg"]))
+                lbl_item.setForeground(QColor(COLORS["non_sent_fg"]))
             else:
-                lbl_item.setBackground(QColor(COLORS["warning_bg"]))
-                lbl_item.setForeground(QColor(COLORS["warning_fg"]))
+                lbl_item.setBackground(QColor("#F1F5F9"))
+                lbl_item.setForeground(QColor("#475569"))
 
-            prob_item = QTableWidgetItem(f"{it.prob_speech:.3f}")
+            prob_text = "—" if it.label_name == "비문장" else f"{it.prob_speech:.3f}"
+            prob_item = QTableWidgetItem(prob_text)
             prob_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
             conf_item = QTableWidgetItem(f"{it.confidence * 100:.1f}%")
@@ -457,23 +482,32 @@ class InferencePage(QWidget):
                 .sent { display: inline; padding: 2px 6px; border-radius: 5px; margin-right: 4px; }
                 .speech { background-color: #CCFBF1; color: #115E59; }
                 .narr { background-color: #EEF2FF; color: #312E81; }
-                .unk { background-color: #FEF3C7; color: #92400E; }
-                .tag { font-size: 10.5px; font-weight: 700; opacity: 0.75; margin-left: 4px; }
+                .nonsent { background-color: #FEF3C7; color: #92400E; }
+                .unk { background-color: #F1F5F9; color: #475569; }
+                .tag { font-size: 10.5px; font-weight: 700; opacity: 0.78; margin-left: 4px; }
                 .row { margin-bottom: 8px; }
             </style>
             <div style="margin-bottom: 12px; font-size: 12px; color: #475569;">
                 <span class="sent speech">발화문 (1)</span>
                 <span class="sent narr">서술문 (0)</span>
+                <span class="sent nonsent">비문장 (2)</span>
             </div>
             """
         ]
         for it in items:
-            cls = "speech" if it.label_name == "발화문" else ("narr" if it.label_name == "서술문" else "unk")
+            if it.label_name == "발화문":
+                cls, tag = "speech", f"[{it.label_name} {it.prob_speech:.2f}]"
+            elif it.label_name == "서술문":
+                cls, tag = "narr", f"[{it.label_name} {it.prob_speech:.2f}]"
+            elif it.label_name == "비문장":
+                cls, tag = "nonsent", f"[{it.label_name}]"
+            else:
+                cls, tag = "unk", f"[{it.label_name}]"
             safe_text = html.escape(it.text)
             blocks.append(
                 f'<div class="row">'
                 f'<span class="sent {cls}" title="{html.escape(it.source)}">'
-                f'{safe_text}<span class="tag">[{it.label_name} {it.prob_speech:.2f}]</span>'
+                f'{safe_text}<span class="tag">{tag}</span>'
                 f'</span></div>'
             )
         self.highlight_view.setHtml("".join(blocks))

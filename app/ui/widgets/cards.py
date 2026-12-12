@@ -98,17 +98,32 @@ class StatCard(QFrame):
 
 
 class ProportionBar(QWidget):
-    """Horizontal stacked bar visualizing 발화문 vs 서술문 proportion."""
+    """Horizontal stacked bar visualizing 발화문 / 서술문 / 비문장 proportions."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._speech_ratio: float = 0.0
+        self._narration_ratio: float = 0.0
+        self._non_sent_ratio: float = 0.0
         self._has_data: bool = False
         self.setMinimumHeight(14)
         self.setMaximumHeight(16)
 
     def set_ratio(self, speech_ratio: float, has_data: bool = True) -> None:
-        self._speech_ratio = max(0.0, min(1.0, float(speech_ratio)))
+        sr = max(0.0, min(1.0, float(speech_ratio)))
+        self.set_ratios(sr, 1.0 - sr, 0.0, has_data=has_data)
+
+    def set_ratios(
+        self,
+        speech_ratio: float,
+        narration_ratio: float,
+        non_sent_ratio: float = 0.0,
+        has_data: bool = True,
+    ) -> None:
+        total = max(1e-9, speech_ratio + narration_ratio + non_sent_ratio)
+        self._speech_ratio = max(0.0, float(speech_ratio)) / total
+        self._narration_ratio = max(0.0, float(narration_ratio)) / total
+        self._non_sent_ratio = max(0.0, float(non_sent_ratio)) / total
         self._has_data = has_data
         self.update()
 
@@ -124,12 +139,32 @@ class ProportionBar(QWidget):
             painter.drawRoundedRect(rect, radius, radius)
             return
 
-        # Base: narration (indigo)
-        painter.setBrush(QColor(COLORS["narration_bar"]))
-        painter.drawRoundedRect(rect, radius, radius)
+        # Clip to pill shape so multi-segment bars stay cleanly rounded
+        from PySide6.QtCore import QRectF
+        from PySide6.QtGui import QPainterPath
 
-        # Overlay: speech (teal) from left
-        speech_w = int(round(rect.width() * self._speech_ratio))
+        clip = QPainterPath()
+        clip.addRoundedRect(QRectF(rect), radius, radius)
+        painter.setClipPath(clip)
+
+        w = rect.width()
+        h = rect.height()
+        x = 0
+
+        speech_w = int(round(w * self._speech_ratio))
         if speech_w > 0:
             painter.setBrush(QColor(COLORS["speech_bar"]))
-            painter.drawRoundedRect(0, 0, speech_w, rect.height(), radius, radius)
+            painter.drawRect(x, 0, speech_w, h)
+            x += speech_w
+
+        narr_w = int(round(w * self._narration_ratio))
+        if narr_w > 0:
+            painter.setBrush(QColor(COLORS["narration_bar"]))
+            painter.drawRect(x, 0, narr_w, h)
+            x += narr_w
+
+        rem_w = w - x
+        if rem_w > 0:
+            color = COLORS["non_sent_bar"] if self._non_sent_ratio > 0 else COLORS["narration_bar"]
+            painter.setBrush(QColor(color))
+            painter.drawRect(x, 0, rem_w, h)

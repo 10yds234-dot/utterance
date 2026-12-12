@@ -29,7 +29,7 @@ class MainWindow(QMainWindow):
 
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("Utterance Studio — 발화문 · 서술문 추론 분석기")
+        self.setWindowTitle("Utterance Studio — 발화문 · 서술문 · 비문장 추론 분석기")
         self.resize(1280, 840)
         self.setMinimumSize(1020, 680)
 
@@ -60,7 +60,7 @@ class MainWindow(QMainWindow):
         # Brand header
         brand_title = QLabel("Utterance Studio")
         brand_title.setObjectName("AppTitle")
-        brand_sub = QLabel("발화문 · 서술문 추론 분석기")
+        brand_sub = QLabel("발화문 · 서술문 · 비문장 분석기")
         brand_sub.setObjectName("AppSubtitle")
         side_layout.addWidget(brand_title)
         side_layout.addWidget(brand_sub)

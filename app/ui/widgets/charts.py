@@ -148,21 +148,34 @@ class TrainingCurveWidget(QWidget):
 
 
 class ConfusionMatrixWidget(QWidget):
-    """Visual 2x2 confusion matrix for 서술문(0) vs 발화문(1)."""
+    """Visual NxN confusion matrix supporting 2-class (서술문/발화문) and 3-class (+비문장)."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._matrix: List[List[int]] = [[0, 0], [0, 0]]
+        self._labels: List[str] = ["서술문 (0)", "발화문 (1)"]
         self._has_data: bool = False
-        self.setMinimumSize(310, 210)
+        self.setMinimumSize(320, 220)
 
-    def set_matrix(self, matrix: List[List[int]]) -> None:
+    def set_matrix(
+        self,
+        matrix: List[List[int]],
+        labels: List[str] | None = None,
+    ) -> None:
         self._matrix = matrix
+        n = len(matrix)
+        if labels and len(labels) == n:
+            self._labels = list(labels)
+        elif n == 3:
+            self._labels = ["서술문 (0)", "발화문 (1)", "비문장 (2)"]
+        else:
+            self._labels = ["서술문 (0)", "발화문 (1)"]
         self._has_data = True
         self.update()
 
     def clear(self) -> None:
         self._matrix = [[0, 0], [0, 0]]
+        self._labels = ["서술문 (0)", "발화문 (1)"]
         self._has_data = False
         self.update()
 
@@ -172,7 +185,7 @@ class ConfusionMatrixWidget(QWidget):
         rect = self.rect()
         p.fillRect(rect, QColor("#FFFFFF"))
 
-        if not self._has_data:
+        if not self._has_data or not self._matrix:
             p.setPen(QColor("#94A3B8"))
             p.drawText(
                 rect,
@@ -181,49 +194,53 @@ class ConfusionMatrixWidget(QWidget):
             )
             return
 
+        n = len(self._matrix)
         left_pad = 92
-        top_pad = 36
-        gap = 8
+        top_pad = 34
+        gap = 7
         grid_w = max(120, rect.width() - left_pad - 14)
         grid_h = max(110, rect.height() - top_pad - 14)
-        cell_w = (grid_w - gap) / 2.0
-        cell_h = (grid_h - gap) / 2.0
-
-        col_labels = ["예측 서술문 (0)", "예측 발화문 (1)"]
-        row_labels = ["실제 서술문 (0)", "실제 발화문 (1)"]
+        cell_w = (grid_w - gap * (n - 1)) / float(n)
+        cell_h = (grid_h - gap * (n - 1)) / float(n)
 
         header_font = QFont(self.font())
-        header_font.setPointSize(11)
+        header_font.setPointSize(10 if n >= 3 else 11)
         header_font.setBold(True)
         p.setFont(header_font)
         p.setPen(QColor("#475569"))
 
-        for c in range(2):
+        for c in range(n):
             cx = left_pad + c * (cell_w + gap)
             p.drawText(
                 QRectF(cx, 4, cell_w, top_pad - 8),
                 Qt.AlignmentFlag.AlignCenter,
-                col_labels[c],
+                f"예측 {self._labels[c]}",
             )
 
-        for r in range(2):
+        for r in range(n):
             cy = top_pad + r * (cell_h + gap)
             p.drawText(
                 QRectF(4, cy, left_pad - 10, cell_h),
                 Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-                row_labels[r],
+                f"실제 {self._labels[r]}",
             )
 
         total = sum(sum(row) for row in self._matrix) or 1
         val_font = QFont(self.font())
-        val_font.setPointSize(18)
+        val_font.setPointSize(15 if n >= 3 else 18)
         val_font.setBold(True)
         pct_font = QFont(self.font())
-        pct_font.setPointSize(11)
+        pct_font.setPointSize(10 if n >= 3 else 11)
 
-        for r in range(2):
+        diag_palettes = [
+            (COLORS["narration_bg"], COLORS["narration_fg"], COLORS["narration_bar"]),
+            (COLORS["speech_bg"], COLORS["speech_fg"], COLORS["speech_bar"]),
+            (COLORS["non_sent_bg"], COLORS["non_sent_fg"], COLORS["non_sent_bar"]),
+        ]
+
+        for r in range(n):
             row_total = sum(self._matrix[r]) or 1
-            for c in range(2):
+            for c in range(n):
                 count = int(self._matrix[r][c])
                 row_pct = (count / row_total) * 100.0
                 total_pct = (count / total) * 100.0
@@ -234,10 +251,11 @@ class ConfusionMatrixWidget(QWidget):
                 is_diag = r == c
                 intensity = min(1.0, max(0.18, count / row_total))
                 if is_diag:
-                    bg = QColor(COLORS["speech_bg"] if r == 1 else COLORS["narration_bg"])
+                    bg_hex, fg_hex, bd_hex = diag_palettes[r % len(diag_palettes)]
+                    bg = QColor(bg_hex)
                     bg.setAlpha(int(120 + 135 * intensity))
-                    fg = QColor(COLORS["speech_fg"] if r == 1 else COLORS["narration_fg"])
-                    border = QColor(COLORS["speech_bar"] if r == 1 else COLORS["narration_bar"])
+                    fg = QColor(fg_hex)
+                    border = QColor(bd_hex)
                 else:
                     bg = QColor(COLORS["danger_bg"])
                     bg.setAlpha(int(90 + 165 * intensity))
@@ -246,19 +264,20 @@ class ConfusionMatrixWidget(QWidget):
 
                 p.setPen(QPen(border, 1.2))
                 p.setBrush(bg)
-                p.drawRoundedRect(cell_rect, 10, 10)
+                p.drawRoundedRect(cell_rect, 9, 9)
 
                 p.setPen(fg)
                 p.setFont(val_font)
                 p.drawText(
-                    QRectF(cx, cy + cell_h * 0.16, cell_w, cell_h * 0.42),
+                    QRectF(cx, cy + cell_h * 0.14, cell_w, cell_h * 0.44),
                     Qt.AlignmentFlag.AlignCenter,
                     f"{count:,}",
                 )
 
                 p.setFont(pct_font)
+                sub_text = f"{row_pct:.1f}%" if n >= 3 else f"행 {row_pct:.1f}% · 전체 {total_pct:.1f}%"
                 p.drawText(
                     QRectF(cx, cy + cell_h * 0.56, cell_w, cell_h * 0.30),
                     Qt.AlignmentFlag.AlignCenter,
-                    f"행 {row_pct:.1f}% · 전체 {total_pct:.1f}%",
+                    sub_text,
                 )

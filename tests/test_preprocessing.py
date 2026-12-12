@@ -1,4 +1,4 @@
-"""Unit tests for preprocessing, auto-labeling, and rule-based inference."""
+"""Unit tests for 3-class preprocessing, rules, persistence, and rule-based inference."""
 
 from __future__ import annotations
 
@@ -81,14 +81,16 @@ class TestPreprocessing(unittest.TestCase):
             self.assertEqual(len(bundle.full_df), 6)
             self.assertEqual(bundle.speech_count, 3)
             self.assertEqual(bundle.narration_count, 3)
+            self.assertEqual(bundle.non_sentence_count, 0)
             self.assertEqual(len(bundle.train_df) + len(bundle.test_df), 6)
 
-    def test_rule_based_inference(self) -> None:
+    def test_three_class_rule_based_inference(self) -> None:
         clf = StyleClassifier()
         speech_cases = [
             "그날 저녁 우리가 나눈 이야기는 아직도 생생하게 기억나요.",
             "음?",
             "음.",
+            "커피?",
             "이게 정말 사실인가?",
             "벌써 다 끝났다?",
             "빨리 이쪽으로 와라.",
@@ -97,47 +99,61 @@ class TestPreprocessing(unittest.TestCase):
             "아무 말도 안 하면서",
             "내일 다시 만나자고.",
             "됐어, 네 그림이나 보여줘.",
-            "정말 좋은 생각.",
             "네 그림.",
+            "여기!",
+            "정말 좋은 생각.",
             "감사합니다.",
         ]
         narration_cases = [
             "그것은 이미 오래전에 결정된 사안이다.",
             "그것은 사실이 아니다.",
             "나는 어두운 정거장 대합실에 앉아 오랫동안 시계를 올려다보았다.",
+            "침묵.",
+            "어둠.",
+            "오늘 회의 내용을 정리함.",
+            "중요한 사실임.",
+        ]
+        non_sentence_cases = [
+            "제1장",
+            "제1장. 정거장 대합실",
+            "1. 서론",
+            "[표 1]",
+            "프롤로그",
+            "목차",
+            "정거장 대합실의 풍경",
+            "인물 관계도",
         ]
 
-        speech_items = clf.predict(speech_cases)
-        for item in speech_items:
-            self.assertEqual(item.label_id, 1, f"Expected 발화문 for: {item.text}")
-            self.assertEqual(item.label_name, "발화문", f"Unexpected label for: {item.text}")
+        for item in clf.predict(speech_cases):
+            self.assertEqual(item.label_id, 1, f"Expected 발화문 for: {item.text} (got {item.label_name} / {item.source})")
+            self.assertEqual(item.label_name, "발화문")
 
-        narr_items = clf.predict(narration_cases)
-        for item in narr_items:
-            self.assertEqual(item.label_id, 0, f"Expected 서술문 for: {item.text}")
-            self.assertEqual(item.label_name, "서술문", f"Unexpected label for: {item.text}")
+        for item in clf.predict(narration_cases):
+            self.assertEqual(item.label_id, 0, f"Expected 서술문 for: {item.text} (got {item.label_name} / {item.source})")
+            self.assertEqual(item.label_name, "서술문")
+
+        for item in clf.predict(non_sentence_cases):
+            self.assertEqual(item.label_id, 2, f"Expected 비문장 for: {item.text} (got {item.label_name} / {item.source})")
+            self.assertEqual(item.label_name, "비문장")
 
     def test_custom_rules_and_persistence(self) -> None:
         custom = ClassificationRules(
-            narration_endings=["다", "함", "임"],
-            enable_noun_ending_as_speech=False,
+            heading_keywords=["부록", "특별편"],
+            enable_word_narration=False,
         )
-        # '함.' should now classify as 서술문(0)
-        lbl, _, src = auto_label_sentence("오늘 회의 내용을 정리함.", min_length=1, rules=custom)
-        self.assertEqual(lbl, 0)
-        self.assertEqual(src, "서술 종결어미")
+        lbl_h, _, src_h = auto_label_sentence("특별편", min_length=1, rules=custom)
+        self.assertEqual(lbl_h, 2)
+        self.assertEqual(src_h, "표제/항목")
 
-        # Noun ending should become 미분류 when disabled
-        lbl_noun, _, _ = auto_label_sentence("정말 좋은 생각.", min_length=1, rules=custom)
-        self.assertIsNone(lbl_noun)
+        lbl_w, _, _ = auto_label_sentence("침묵.", min_length=1, rules=custom)
+        self.assertIsNone(lbl_w)
 
-        # Save & reload JSON persistence
         with tempfile.TemporaryDirectory() as tmp:
             cfg_path = Path(tmp) / "rules_config.json"
             save_rules(custom, cfg_path)
             loaded = load_rules(cfg_path)
-            self.assertEqual(loaded.narration_endings, ["다", "함", "임"])
-            self.assertFalse(loaded.enable_noun_ending_as_speech)
+            self.assertEqual(loaded.heading_keywords, ["부록", "특별편"])
+            self.assertFalse(loaded.enable_word_narration)
 
         self.assertEqual(parse_token_list("다, 함, 다, 임\n음"), ["다", "함", "임", "음"])
 

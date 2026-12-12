@@ -55,7 +55,7 @@ class DataPage(QWidget):
 
     def _sync_rule_toggles(self, rules) -> None:
         self.strip_report_cb.setChecked(rules.enable_reporting_clause)
-        self.noun_speech_cb.setChecked(rules.enable_noun_ending_as_speech)
+        self.noun_speech_cb.setChecked(rules.enable_dialogue_noun_speech)
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
@@ -104,10 +104,10 @@ class DataPage(QWidget):
         self.strip_report_cb = QCheckBox("인용 전달절 제거 후 발화문 라벨링")
         self.strip_report_cb.setChecked(True)
 
-        self.noun_speech_cb = QCheckBox("명사 종결 문장 발화문 분류")
+        self.noun_speech_cb = QCheckBox("대화·구어 명사 종결 발화문 분류")
         self.noun_speech_cb.setChecked(True)
         self.noun_speech_cb.setToolTip(
-            "'~다'로 끝나지 않는 한국어 명사/체언 종결 문장을 발화문(1)으로 자동 분류합니다."
+            "따옴표나 대화·호칭·구어 단서가 있는 명사 종결 문장('네 그림.', '여기!')을 발화문(1)으로 분류합니다."
         )
 
         self.dedup_cb = QCheckBox("중복 문장 제거")
@@ -155,15 +155,15 @@ class DataPage(QWidget):
         kpi_row = QHBoxLayout()
         kpi_row.setSpacing(10)
         self.stat_para = StatCard("전체 문단", "—", "원본 문단")
-        self.stat_extracted = StatCard("추출 문장", "—", "중복 제거 후")
+        self.stat_extracted = StatCard("추출 항목", "—", "중복 제거 후")
         self.stat_narr = StatCard(
             "서술문 (0)", "—", "0.0%", accent_color=COLORS["narration_fg"]
         )
         self.stat_speech = StatCard(
             "발화문 (1)", "—", "0.0%", accent_color=COLORS["speech_fg"]
         )
-        self.stat_split = StatCard(
-            "학습 / 시험 분할", "—", "층화 분할", accent_color=COLORS["accent"]
+        self.stat_nonsent = StatCard(
+            "비문장 (2)", "—", "0.0%", accent_color=COLORS["non_sent_fg"]
         )
         self.stat_excluded = StatCard("제외 · 미분류", "—", "규칙 미일치")
         for c in (
@@ -171,7 +171,7 @@ class DataPage(QWidget):
             self.stat_extracted,
             self.stat_narr,
             self.stat_speech,
-            self.stat_split,
+            self.stat_nonsent,
             self.stat_excluded,
         ):
             kpi_row.addWidget(c)
@@ -184,22 +184,27 @@ class DataPage(QWidget):
             f"font-size: 11.5px; font-weight: 600; color: {COLORS['speech_fg']};"
         )
         self.prop_bar = ProportionBar()
-        self.prop_right_lbl = QLabel("서술문 0%")
-        self.prop_right_lbl.setStyleSheet(
+        self.prop_mid_lbl = QLabel("서술문 0%")
+        self.prop_mid_lbl.setStyleSheet(
             f"font-size: 11.5px; font-weight: 600; color: {COLORS['narration_fg']};"
+        )
+        self.prop_right_lbl = QLabel("비문장 0%")
+        self.prop_right_lbl.setStyleSheet(
+            f"font-size: 11.5px; font-weight: 600; color: {COLORS['non_sent_fg']};"
         )
         prop_row.addWidget(self.prop_left_lbl)
         prop_row.addWidget(self.prop_bar, 1)
+        prop_row.addWidget(self.prop_mid_lbl)
         prop_row.addWidget(self.prop_right_lbl)
         root.addLayout(prop_row)
 
         # 3. Interactive Dataset Table Card
         table_card = SectionCard(
             "데이터셋 미리보기 및 라벨 검수",
-            "행을 선택한 뒤 '라벨 전환' 버튼을 누르거나 더블클릭하면 서술문(0) ↔ 발화문(1)을 직접 수정할 수 있습니다.",
+            "행을 선택한 뒤 '라벨 전환' 버튼을 누르거나 더블클릭하면 서술문(0) → 발화문(1) → 비문장(2) 순으로 직접 수정할 수 있습니다.",
         )
 
-        self.toggle_label_btn = QPushButton("선택 행 라벨 전환 (0 ↔ 1)")
+        self.toggle_label_btn = QPushButton("선택 행 라벨 전환 (0 → 1 → 2)")
         self.toggle_label_btn.setProperty("class", "ghost")
         self.toggle_label_btn.setEnabled(False)
         self.toggle_label_btn.clicked.connect(self._toggle_selected_label)
@@ -217,11 +222,12 @@ class DataPage(QWidget):
         self.filter_combo = QComboBox()
         self.filter_combo.addItems(
             [
-                "전체 추출 문장",
+                "전체 추출 항목",
                 "서술문 (0)만",
                 "발화문 (1)만",
+                "비문장 (2)만",
                 "인용 전달절 제거됨",
-                "제외 · 미분류 문장",
+                "제외 · 미분류",
             ]
         )
         self.filter_combo.currentIndexChanged.connect(self._refresh_table)
@@ -300,21 +306,24 @@ class DataPage(QWidget):
         total = len(bundle.full_df)
         speech = bundle.speech_count
         narr = bundle.narration_count
-        ratio = bundle.speech_ratio
+        nonsent = bundle.non_sentence_count
+        sr = bundle.speech_ratio
+        nr = bundle.narration_ratio
+        nsr = bundle.non_sentence_ratio
 
-        self.stat_para.set_value(f"{bundle.paragraph_count:,}", f"원시 문장 {bundle.raw_sentence_count:,}")
-        self.stat_extracted.set_value(f"{total:,}", f"중복 제거 {bundle.duplicates_removed:,}")
-        self.stat_narr.set_value(f"{narr:,}", f"{(1.0 - ratio) * 100:.1f}%" if total else "0.0%")
-        self.stat_speech.set_value(f"{speech:,}", f"{ratio * 100:.1f}%" if total else "0.0%")
-        self.stat_split.set_value(
-            f"{len(bundle.train_df):,} / {len(bundle.test_df):,}",
-            f"test {bundle.config.test_size:.0%} · seed {bundle.config.seed}",
+        self.stat_para.set_value(f"{bundle.paragraph_count:,}", f"원시 항목 {bundle.raw_sentence_count:,}")
+        self.stat_extracted.set_value(
+            f"{total:,}", f"시험 {len(bundle.test_df):,} · 중복 -{bundle.duplicates_removed:,}"
         )
+        self.stat_narr.set_value(f"{narr:,}", f"{nr * 100:.1f}%" if total else "0.0%")
+        self.stat_speech.set_value(f"{speech:,}", f"{sr * 100:.1f}%" if total else "0.0%")
+        self.stat_nonsent.set_value(f"{nonsent:,}", f"{nsr * 100:.1f}%" if total else "0.0%")
         self.stat_excluded.set_value(f"{len(bundle.excluded_df):,}", "규칙 미일치")
 
-        self.prop_left_lbl.setText(f"발화문 {ratio * 100:.1f}%")
-        self.prop_right_lbl.setText(f"서술문 {(1.0 - ratio) * 100:.1f}%")
-        self.prop_bar.set_ratio(ratio, has_data=total > 0)
+        self.prop_left_lbl.setText(f"발화문 {sr * 100:.1f}%")
+        self.prop_mid_lbl.setText(f"서술문 {nr * 100:.1f}%")
+        self.prop_right_lbl.setText(f"비문장 {nsr * 100:.1f}%")
+        self.prop_bar.set_ratios(sr, nr, nsr, has_data=total > 0)
 
     def _refresh_table(self) -> None:
         bundle: Optional[DatasetBundle] = self.state.dataset
@@ -327,7 +336,7 @@ class DataPage(QWidget):
 
         mode = self.filter_combo.currentIndex()
         query = self.search_edit.text().strip().lower()
-        is_excluded_mode = mode == 4
+        is_excluded_mode = mode == 5
 
         if is_excluded_mode:
             df = bundle.excluded_df
@@ -339,6 +348,8 @@ class DataPage(QWidget):
             elif mode == 2:
                 df = df[df["label"] == 1]
             elif mode == 3:
+                df = df[df["label"] == 2]
+            elif mode == 4:
                 df = df[df["rule_source"] == "인용 전달절 제거"]
             self.toggle_label_btn.setEnabled(True)
 
@@ -361,12 +372,15 @@ class DataPage(QWidget):
                 lbl_item.setForeground(QColor("#64748B"))
             else:
                 lbl_val = int(rec["label"])
-                lbl_text = f"{LABEL_NAMES[lbl_val]} ({lbl_val})"
+                lbl_text = f"{LABEL_NAMES.get(lbl_val, str(lbl_val))} ({lbl_val})"
                 lbl_item = QTableWidgetItem(lbl_text)
                 lbl_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 if lbl_val == 1:
                     lbl_item.setBackground(QColor(COLORS["speech_bg"]))
                     lbl_item.setForeground(QColor(COLORS["speech_fg"]))
+                elif lbl_val == 2:
+                    lbl_item.setBackground(QColor(COLORS["non_sent_bg"]))
+                    lbl_item.setForeground(QColor(COLORS["non_sent_fg"]))
                 else:
                     lbl_item.setBackground(QColor(COLORS["narration_bg"]))
                     lbl_item.setForeground(QColor(COLORS["narration_fg"]))
@@ -388,7 +402,7 @@ class DataPage(QWidget):
             self.showing_lbl.setText(f"{total_matches:,}건 표시")
 
     def _on_cell_double_clicked(self, row: int, _col: int) -> None:
-        if self.filter_combo.currentIndex() != 4:
+        if self.filter_combo.currentIndex() != 5:
             self._flip_row_label(row)
 
     def _toggle_selected_label(self) -> None:
@@ -404,7 +418,7 @@ class DataPage(QWidget):
             return
         orig_idx = self._row_index_map[visible_row]
         old_val = int(bundle.full_df.at[orig_idx, "label"])
-        new_val = 0 if old_val == 1 else 1
+        new_val = (old_val + 1) % 3
         bundle.full_df.at[orig_idx, "label"] = new_val
         bundle.full_df.at[orig_idx, "rule_source"] = "수동 수정"
 

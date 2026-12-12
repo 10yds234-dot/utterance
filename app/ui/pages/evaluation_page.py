@@ -265,7 +265,7 @@ class EvaluationPage(QWidget):
         self.stat_wrong.set_value(f"{wrong_cnt:,}", f"/ {total_cnt:,} ({err_rate:.1f}%)")
         self.stat_total.set_value(f"{total_cnt:,}", result.split_label)
 
-        self.cm_widget.set_matrix(result.confusion_matrix)
+        self.cm_widget.set_matrix(result.confusion_matrix, result.class_labels)
         self.summary_lbl.setText(result.summary_line)
         self.copy_summary_btn.setEnabled(True)
         self.export_wrong_btn.setEnabled(wrong_cnt > 0)
@@ -309,9 +309,9 @@ class EvaluationPage(QWidget):
 
             true_lbl = int(rec["label"])
             pred_lbl = int(rec["pred"])
-            true_item = QTableWidgetItem(f"{LABEL_NAMES[true_lbl]} ({true_lbl})")
+            true_item = QTableWidgetItem(f"{LABEL_NAMES.get(true_lbl, str(true_lbl))} ({true_lbl})")
             true_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            pred_item = QTableWidgetItem(f"{LABEL_NAMES[pred_lbl]} ({pred_lbl})")
+            pred_item = QTableWidgetItem(f"{LABEL_NAMES.get(pred_lbl, str(pred_lbl))} ({pred_lbl})")
             pred_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
 
             prob_item = QTableWidgetItem(f"{float(rec['prob_speech']):.3f}")
