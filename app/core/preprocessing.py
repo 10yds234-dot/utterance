@@ -20,6 +20,7 @@ from app.core.rules import (
     NOUN_END,
     QUESTION_MARK_END,
     QUOTED_UTT_PAT,
+    REPORT_PAT,
     STRUCTURAL_HEADING_PAT,
     TERMINAL_PUNCT_END,
     TRAIL_PUNCT,
@@ -30,8 +31,7 @@ from app.core.rules import (
 _DEFAULT_COMPILED = DEFAULT_RULES.compile()
 
 # Backward-compatible compiled pattern exports
-REPORT_PAT = _DEFAULT_COMPILED.report_pat
-INTERJECTION_PAT = _DEFAULT_COMPILED.interjection_pat
+INTERJECTION_PAT = _DEFAULT_COMPILED.standalone_filler_pat
 SPEECH_END = _DEFAULT_COMPILED.speech_end_pat
 NARR_END = _DEFAULT_COMPILED.narr_end_pat
 
@@ -162,20 +162,16 @@ def auto_label_sentence(
     rules: Optional[ClassificationRules] = None,
     compiled: Optional[CompiledRules] = None,
 ) -> Tuple[Optional[int], str, str]:
-    """Classify a single line/sentence into 서술문(0), 발화문(1), 비문장(2), or None.
+    """Classify a line/sentence into 서술문(0), 발화문(1), 비문장(2), or None.
 
-    Priority order:
-      1. 표제 · 장/절 · 번호 항목 -> 비문장(2)
-      2. 인용 전달절 제거 -> 발화문(1)
-      3. 단독 추임새 · 감탄사 -> 발화문(1)
-      4. 물음표(?) 의문문 -> 발화문(1)
-      5. 합쇼체(-습니다/-ㅂ니다) · 발화 종결어미 -> 발화문(1)
-      6. 서술문 종결어미(~다) -> 서술문(0)
-      7. 명사/단어 종결 구분:
-         7-A. 명사형 서술 종결(~함./~임./~됨. 등) -> 서술문(0)
-         7-B. 따옴표 인용 또는 대화·호칭·구어 단서 + 문장부호 -> 발화문(1)
-         7-C. 문장부호 없는 명사구/표제 -> 비문장(2)
-         7-D. 문장부호 있는 단어/명사 단문('침묵.', '어둠.') -> 서술문(0)
+    4-stage priority:
+      1단계. 표제 · 번호 항목 -> 비문장(2)
+      2단계. 발화 신호 (인용 전달절 제거 · 단독 추임새 · 물음표 의문문 · 합쇼체/발화 종결어미) -> 발화문(1)
+      3단계. 서술 종결어미(~다 등) -> 서술문(0)
+      4단계. 나머지 명사·단어 종결 구분:
+             - 문장부호 없음 -> 비문장(2)
+             - 문장부호 있음 + 따옴표/대화 단서 -> 발화문(1)
+             - 문장부호 있음 + 일반 단어/명사형 -> 서술문(0)
     """
     active_rules = rules if rules is not None else DEFAULT_RULES
     comp = (
@@ -189,8 +185,8 @@ def auto_label_sentence(
         if strip_reporting_clause is None
         else strip_reporting_clause
     )
-    use_dialogue_noun = (
-        active_rules.enable_dialogue_noun_speech
+    use_noun_split = (
+        active_rules.enable_noun_sentence_split
         if label_noun_ending_as_speech is None
         else label_noun_ending_as_speech
     )
@@ -199,81 +195,64 @@ def auto_label_sentence(
     if len(s) < min_length:
         return None, s, "길이 미만"
 
-    # (1) 장/절 표제 · 번호 항목 · 표제 키워드 -> 비문장(2)
-    if active_rules.enable_heading_non_sentence:
+    # [1단계] 장/절 표제 · 번호 항목 · 표제 키워드 -> 비문장(2)
+    if active_rules.enable_non_sentence:
         if comp.heading_kw_pat is not None and comp.heading_kw_pat.match(s):
             return 2, s, "표제/항목"
         if STRUCTURAL_HEADING_PAT.match(s):
-            # 번호 목록(1. ...)이 완전한 서술/발화 문장인 경우는 제외하고 표제/항목만 비문장 처리
             is_numbered_sentence = _NUMBERED_LIST_PREFIX.match(s) and (
                 QUESTION_MARK_END.search(s)
-                or (active_rules.enable_hapsyo_nida and _ends_with_hapsyo_nida(s))
+                or _ends_with_hapsyo_nida(s)
                 or (comp.speech_end_pat is not None and comp.speech_end_pat.search(s))
                 or (comp.narr_end_pat is not None and comp.narr_end_pat.search(s))
             )
             if not is_numbered_sentence:
                 return 2, s, "표제/항목"
 
-    # (2) 인용 전달절이 붙은 문장 -> 전달절 제거 후 발화문(1)
-    if use_report and comp.report_pat is not None and comp.report_pat.search(s):
-        cleaned = comp.report_pat.sub("", s).rstrip(", ").strip()
+    # [2단계] 발화 신호 (인용 전달절 · 단독 추임새 · 의문문 · 합쇼체/발화 종결어미) -> 발화문(1)
+    if use_report and REPORT_PAT.search(s):
+        cleaned = REPORT_PAT.sub("", s).rstrip(", ").strip()
         if len(cleaned) >= min_length:
             if cleaned[-1] not in ".?!":
                 cleaned += "."
             return 1, cleaned, "인용 전달절 제거"
         return None, cleaned, "전달절 제거 후 길이 미만"
 
-    # (3) 단독 추임새 · 감탄사 (예: 음?, 음., 흠..., 응, 글쎄 등) -> 발화문(1)
-    if (
-        active_rules.enable_interjection
-        and comp.interjection_pat is not None
-        and comp.interjection_pat.match(s)
-    ):
-        return 1, s, "추임새/감탄사"
+    if comp.standalone_filler_pat is not None and comp.standalone_filler_pat.match(s):
+        return 1, s, "추임새/대화 표현"
 
-    # (4) 물음표(?)로 끝나는 의문문 -> 발화문(1)
     if active_rules.enable_question_mark and QUESTION_MARK_END.search(s):
         return 1, s, "의문문"
 
-    # (5) 합쇼체(-습니다/-ㅂ니다) 및 확장 발화 종결어미 -> 발화문(1)
-    if (active_rules.enable_hapsyo_nida and _ends_with_hapsyo_nida(s)) or (
+    if _ends_with_hapsyo_nida(s) or (
         comp.speech_end_pat is not None and comp.speech_end_pat.search(s)
     ):
         return 1, s, "발화 종결어미"
 
-    # (6) 서술문 종결어미(기본 ~다) -> 서술문(0)
+    # [3단계] 서술문 종결어미(기본 ~다) -> 서술문(0)
     if comp.narr_end_pat is not None and comp.narr_end_pat.search(s):
         return 0, s, "서술 종결어미"
 
-    # (7) 명사 · 단어 종결 구분
-    has_terminal_punct = bool(TERMINAL_PUNCT_END.search(s))
+    # [4단계] 나머지 명사 · 단어 종결 구분
+    if NOUN_END.search(s):
+        has_terminal_punct = bool(TERMINAL_PUNCT_END.search(s))
+        is_quoted = bool(QUOTED_UTT_PAT.match(s))
 
-    # (7-A) 명사형 서술 종결(~함., ~임., ~됨., ~없음. 등 + 문장부호) -> 서술문(0)
-    if (
-        active_rules.enable_noun_narration
-        and comp.noun_narr_end_pat is not None
-        and comp.noun_narr_end_pat.search(s)
-    ):
-        return 0, s, "명사형 서술문"
-
-    # (7-B) 따옴표로 감싼 발화 또는 대화·호칭·구어 단서가 있는 명사 종결 문장 -> 발화문(1)
-    if use_dialogue_noun and NOUN_END.search(s):
-        if QUOTED_UTT_PAT.match(s):
-            return 1, s, "대화·구어 명사 종결"
-        if (
-            has_terminal_punct
-            and comp.dialogue_cue_pat is not None
-            and comp.dialogue_cue_pat.search(s)
+        if use_noun_split and (
+            is_quoted
+            or (
+                has_terminal_punct
+                and comp.dialogue_cue_pat is not None
+                and comp.dialogue_cue_pat.search(s)
+            )
         ):
             return 1, s, "대화·구어 명사 종결"
 
-    # (7-C) 문장부호 없이 끝나는 명사구/표제 -> 비문장(2)
-    if active_rules.enable_bare_noun_non_sentence and not has_terminal_punct and NOUN_END.search(s):
-        return 2, s, "문장부호 없는 명사구/표제"
+        if active_rules.enable_non_sentence and not has_terminal_punct:
+            return 2, s, "문장부호 없는 명사구"
 
-    # (7-D) 문장부호(마침표·느낌표 등)가 있는 단어/명사 단문 ('침묵.', '어둠.') -> 서술문(0)
-    if active_rules.enable_word_narration and has_terminal_punct and NOUN_END.search(s):
-        return 0, s, "단어/명사형 서술문"
+        if use_noun_split and has_terminal_punct:
+            return 0, s, "단어/명사형 서술문"
 
     return None, s, "미분류"
 

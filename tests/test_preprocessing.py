@@ -139,7 +139,7 @@ class TestPreprocessing(unittest.TestCase):
     def test_custom_rules_and_persistence(self) -> None:
         custom = ClassificationRules(
             heading_keywords=["부록", "특별편"],
-            enable_word_narration=False,
+            enable_noun_sentence_split=False,
         )
         lbl_h, _, src_h = auto_label_sentence("특별편", min_length=1, rules=custom)
         self.assertEqual(lbl_h, 2)
@@ -153,7 +153,7 @@ class TestPreprocessing(unittest.TestCase):
             save_rules(custom, cfg_path)
             loaded = load_rules(cfg_path)
             self.assertEqual(loaded.heading_keywords, ["부록", "특별편"])
-            self.assertFalse(loaded.enable_word_narration)
+            self.assertFalse(loaded.enable_noun_sentence_split)
 
         self.assertEqual(parse_token_list("다, 함, 다, 임\n음"), ["다", "함", "임", "음"])
 

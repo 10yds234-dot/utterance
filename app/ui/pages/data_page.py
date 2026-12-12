@@ -55,7 +55,7 @@ class DataPage(QWidget):
 
     def _sync_rule_toggles(self, rules) -> None:
         self.strip_report_cb.setChecked(rules.enable_reporting_clause)
-        self.noun_speech_cb.setChecked(rules.enable_dialogue_noun_speech)
+        self.noun_speech_cb.setChecked(rules.enable_noun_sentence_split)
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
@@ -104,10 +104,10 @@ class DataPage(QWidget):
         self.strip_report_cb = QCheckBox("인용 전달절 제거 후 발화문 라벨링")
         self.strip_report_cb.setChecked(True)
 
-        self.noun_speech_cb = QCheckBox("대화·구어 명사 종결 발화문 분류")
+        self.noun_speech_cb = QCheckBox("명사·단어 문장 자동 구분 (대화→발화 / 일반→서술)")
         self.noun_speech_cb.setChecked(True)
         self.noun_speech_cb.setToolTip(
-            "따옴표나 대화·호칭·구어 단서가 있는 명사 종결 문장('네 그림.', '여기!')을 발화문(1)으로 분류합니다."
+            "문장부호가 있는 명사·단어 문장을 대화 단서 유무에 따라 발화문('네 그림.')과 서술문('침묵.', '정리함.')으로 자동 구분합니다."
         )
 
         self.dedup_cb = QCheckBox("중복 문장 제거")
