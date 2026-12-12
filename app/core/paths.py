@@ -43,3 +43,8 @@ def get_user_data_dir() -> Path:
 def get_default_model_save_dir() -> Path:
     """Default directory for saving fine-tuned models."""
     return (get_user_data_dir() / "models" / "kcbert_austerlitz").resolve()
+
+
+def get_rules_config_path() -> Path:
+    """Persistent JSON path for user-customized classification rules."""
+    return (get_user_data_dir() / "rules_config.json").resolve()

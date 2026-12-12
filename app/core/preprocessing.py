@@ -8,55 +8,29 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional, Tuple
 
 import pandas as pd
 from sklearn.model_selection import train_test_split
 
-# 문장 끝 구두점/말줄임/따옴표 패턴
-TRAIL_PUNCT = r"""[.?!…~"'”’)\]\s]*$"""
-
-# 1. 인용 전달절 패턴 (제거 후 발화문으로 라벨링)
-REPORT_PAT = re.compile(
-    r",?\s*(?:이)?(?:라고|하고)\s+[^.?!]{1,70}"
-    r"(?:말했다|말했어요|말했지요|대답했다|물었다|덧붙였다|시작했다|이었다|"
-    r"이어\s*갔다|계속했다|끝냈다|속삭였다|소리쳤다)[.?!…~\"'”’)\]]?$"
+from app.core.rules import (
+    DEFAULT_RULES,
+    NOUN_END,
+    QUESTION_MARK_END,
+    TRAIL_PUNCT,
+    ClassificationRules,
+    CompiledRules,
 )
 
-# 2. 물음표 의문문 패턴
-QUESTION_MARK_END = re.compile(r"""\?["'”’)\]\s]*$""")
+_DEFAULT_COMPILED = DEFAULT_RULES.compile()
 
-# 3. 단독 추임새 · 감탄사 패턴 (예: 음?, 음., 흠..., 응, 어, 글쎄, 어머, 아이고 등)
-INTERJECTION_PAT = re.compile(
-    r"""^["'“‘(\[\s]*(?:"""
-    r"음+|으음+|흠+|응+|어+|아+|오+|와+|우와+|에+|에이+|에구+|어휴+|아휴+|"
-    r"어머나?|아이고|아이구|아이참|글쎄요?|그래요?|아니요?|네|예|"
-    r"여보세요|잠깐만?|잠시만|저기요?|있잖아요?|뭐|왜|어디|누구|언제|"
-    r"정말|진짜|설마|물론|그만|제발|미안|안녕|앗|헉|헐|휴|후|하+|"
-    r"아하|어라|잉|엥|참|자|저|야|얘|어이"
-    r""")""" + TRAIL_PUNCT
-)
-
-# 4. 발화문(해요체·합쇼체·해체·하게체·축약 구어체·연결 종결 등) 종결 패턴 — 서술문보다 먼저 검사
-SPEECH_END = re.compile(
-    r"(?:"
-    # 기존 기본 종결어미 + 구어/의문/연결 종결
-    r"요|지요|죠|까|나요|어|아|지|단다|란다|구나|더구나|군|네|야|래|대|걸|게|세|소|오|니|"
-    # 사용자 추가 요청 종결어미 (~라, ~가, ~봐, ~면서, ~고, ~줘 등)
-    r"라|가|봐|면서|고|줘|"
-    # 축약 해체 · 명령 · 청유 · 구어 종결어미 (보여줘/해/돼/와/자/마/냐/나/거든/잖아/는데 등)
-    r"와|해|돼|자|마|놔|둬|써|서|켜|펴|쳐|져|셔|려|벼|내|채|배|새|깨|빼|떼|데|메|헤|예|"
-    r"냐|나|구|쇼|시오|십쇼|거든|잖아|는데|은데|던데|길래|려고|려구|는지|은지|던가|는가|은가|인가"
-    r")" + TRAIL_PUNCT
-)
-
-# 5. 서술문(해라체 평서문) 종결 패턴
-NARR_END = re.compile(r"다" + TRAIL_PUNCT)
-
-# 6. 한국어 명사/체언 종결 패턴 (서술문 '~다' 제외 후 검사)
-NOUN_END = re.compile(r"[가-힣]" + TRAIL_PUNCT)
+# Backward-compatible compiled pattern exports
+REPORT_PAT = _DEFAULT_COMPILED.report_pat
+INTERJECTION_PAT = _DEFAULT_COMPILED.interjection_pat
+SPEECH_END = _DEFAULT_COMPILED.speech_end_pat
+NARR_END = _DEFAULT_COMPILED.narr_end_pat
 
 # 문장 분리 정규식
 SPLIT_FIX_DASH = re.compile(r"(?<=[.?!])(?:\s+|(?=[—―]))")
@@ -98,6 +72,7 @@ class PreprocessConfig:
     deduplicate: bool = True
     test_size: float = 0.2
     seed: int = 42
+    rules: Optional[ClassificationRules] = field(default=None)
 
 
 @dataclass
@@ -158,22 +133,42 @@ def auto_label_sentence(
     sentence: str,
     *,
     min_length: int = 10,
-    strip_reporting_clause: bool = True,
-    label_noun_ending_as_speech: bool = True,
+    strip_reporting_clause: Optional[bool] = None,
+    label_noun_ending_as_speech: Optional[bool] = None,
+    rules: Optional[ClassificationRules] = None,
+    compiled: Optional[CompiledRules] = None,
 ) -> Tuple[Optional[int], str, str]:
-    """Classify a single sentence using the heuristic rules.
+    """Classify a single sentence using the active heuristic rules.
 
     Returns:
         (label, processed_sentence, rule_source)
         where label is 1 (발화문), 0 (서술문), or None (미분류).
     """
+    active_rules = rules if rules is not None else DEFAULT_RULES
+    comp = (
+        compiled
+        if compiled is not None
+        else (_DEFAULT_COMPILED if rules is None else active_rules.compile())
+    )
+
+    use_report = (
+        active_rules.enable_reporting_clause
+        if strip_reporting_clause is None
+        else strip_reporting_clause
+    )
+    use_noun = (
+        active_rules.enable_noun_ending_as_speech
+        if label_noun_ending_as_speech is None
+        else label_noun_ending_as_speech
+    )
+
     s = sentence.lstrip("—―- ").strip()
     if len(s) < min_length:
         return None, s, "길이 미만"
 
     # (1) 인용 전달절이 붙은 문장 -> 전달절 제거 후 발화문(1)
-    if strip_reporting_clause and REPORT_PAT.search(s):
-        cleaned = REPORT_PAT.sub("", s).rstrip(", ").strip()
+    if use_report and comp.report_pat is not None and comp.report_pat.search(s):
+        cleaned = comp.report_pat.sub("", s).rstrip(", ").strip()
         if len(cleaned) >= min_length:
             if cleaned[-1] not in ".?!":
                 cleaned += "."
@@ -181,23 +176,29 @@ def auto_label_sentence(
         return None, cleaned, "전달절 제거 후 길이 미만"
 
     # (2) 단독 추임새 · 감탄사 (예: 음?, 음., 흠..., 응, 글쎄 등) -> 발화문(1)
-    if INTERJECTION_PAT.match(s):
+    if (
+        active_rules.enable_interjection
+        and comp.interjection_pat is not None
+        and comp.interjection_pat.match(s)
+    ):
         return 1, s, "추임새/감탄사"
 
     # (3) 물음표(?)로 끝나는 의문문 -> 발화문(1)
-    if QUESTION_MARK_END.search(s):
+    if active_rules.enable_question_mark and QUESTION_MARK_END.search(s):
         return 1, s, "의문문"
 
     # (4) 합쇼체(-습니다/-ㅂ니다) 및 확장 발화 종결어미 -> 발화문(1)
-    if _ends_with_hapsyo_nida(s) or SPEECH_END.search(s):
+    if (active_rules.enable_hapsyo_nida and _ends_with_hapsyo_nida(s)) or (
+        comp.speech_end_pat is not None and comp.speech_end_pat.search(s)
+    ):
         return 1, s, "발화 종결어미"
 
-    # (5) 서술문(해라체 평서문 ~다) -> 서술문(0)
-    if NARR_END.search(s):
+    # (5) 서술문 종결어미(기본 ~다) -> 서술문(0)
+    if comp.narr_end_pat is not None and comp.narr_end_pat.search(s):
         return 0, s, "서술 종결어미"
 
-    # (6) 서술문(~다)이 아닌 한국어 명사/체언 종결 문장 -> 발화문(1)
-    if label_noun_ending_as_speech and NOUN_END.search(s):
+    # (6) 서술문이 아닌 한국어 명사/체언 종결 문장 -> 발화문(1)
+    if use_noun and NOUN_END.search(s):
         return 1, s, "명사/체언 종결"
 
     return None, s, "미분류"
@@ -329,6 +330,9 @@ def load_and_preprocess(
             )
         )
 
+    active_rules = cfg.rules if cfg.rules is not None else DEFAULT_RULES
+    compiled_rules = active_rules.compile()
+
     records = []
     excluded = []
     for s in raw_sents:
@@ -337,6 +341,8 @@ def load_and_preprocess(
             min_length=cfg.min_length,
             strip_reporting_clause=cfg.strip_reporting_clause,
             label_noun_ending_as_speech=cfg.label_noun_ending_as_speech,
+            rules=active_rules,
+            compiled=compiled_rules,
         )
         if label is not None:
             records.append(

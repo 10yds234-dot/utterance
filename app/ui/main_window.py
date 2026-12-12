@@ -21,6 +21,7 @@ from app.state import AppState
 from app.ui.pages.data_page import DataPage
 from app.ui.pages.evaluation_page import EvaluationPage
 from app.ui.pages.inference_page import InferencePage
+from app.ui.pages.rules_page import RulesPage
 
 
 class MainWindow(QMainWindow):
@@ -65,11 +66,12 @@ class MainWindow(QMainWindow):
         side_layout.addWidget(brand_sub)
         side_layout.addSpacing(18)
 
-        # Navigation buttons (3 focused tabs)
+        # Navigation buttons
         nav_specs = [
             ("1. 문장 추론", 0),
             ("2. 데이터 추론", 1),
             ("3. 평가 · 오류 분석", 2),
+            ("4. 분류 기준 설정", 3),
         ]
         for label, idx in nav_specs:
             btn = QPushButton(label)
@@ -121,10 +123,12 @@ class MainWindow(QMainWindow):
         self.inference_page = InferencePage(self.state)
         self.data_page = DataPage(self.state)
         self.eval_page = EvaluationPage(self.state)
+        self.rules_page = RulesPage(self.state)
 
         self.stack.addWidget(self.inference_page)
         self.stack.addWidget(self.data_page)
         self.stack.addWidget(self.eval_page)
+        self.stack.addWidget(self.rules_page)
 
         layout.addWidget(self.stack, 1)
 
@@ -137,6 +141,7 @@ class MainWindow(QMainWindow):
         self.state.status_message.connect(self.statusBar().showMessage)
         self.state.model_changed.connect(self._on_model_changed)
         self.state.dataset_changed.connect(self._on_dataset_changed)
+        self.inference_page.request_open_rules_page.connect(lambda: self._select_page(3))
 
     def _select_page(self, index: int) -> None:
         self.stack.setCurrentIndex(index)

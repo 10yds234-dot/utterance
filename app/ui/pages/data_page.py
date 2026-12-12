@@ -50,6 +50,12 @@ class DataPage(QWidget):
         self._row_index_map: List[int] = []  # visible table row -> full_df index
 
         self._build_ui()
+        self._sync_rule_toggles(self.state.rules)
+        self.state.rules_changed.connect(self._sync_rule_toggles)
+
+    def _sync_rule_toggles(self, rules) -> None:
+        self.strip_report_cb.setChecked(rules.enable_reporting_clause)
+        self.noun_speech_cb.setChecked(rules.enable_noun_ending_as_speech)
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
@@ -277,6 +283,7 @@ class DataPage(QWidget):
             deduplicate=self.dedup_cb.isChecked(),
             test_size=float(self.test_ratio_spin.value()),
             seed=int(self.seed_spin.value()),
+            rules=self.state.rules,
         )
         try:
             bundle = load_and_preprocess(path, cfg)

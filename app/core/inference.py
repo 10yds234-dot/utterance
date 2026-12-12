@@ -12,6 +12,7 @@ from typing import Callable, List, Optional
 
 from app.core.device import resolve_device
 from app.core.preprocessing import LABEL_NAMES, auto_label_sentence
+from app.core.rules import ClassificationRules
 
 
 @dataclass
@@ -28,14 +29,19 @@ class PredictionItem:
 class StyleClassifier:
     """Manages either a fine-tuned Transformer model or the rule-based fallback."""
 
-    def __init__(self) -> None:
+    def __init__(self, rules: Optional[ClassificationRules] = None) -> None:
         self.mode: str = "rule"  # "rule" | "model"
         self.model_path: Optional[str] = None
         self.model_name: str = "규칙 기반 분석기 (기본)"
         self.device: str = "cpu"
         self.max_length: int = 256
+        self.rules: ClassificationRules = rules if rules is not None else ClassificationRules()
         self._tokenizer = None
         self._model = None
+
+    def set_rules(self, rules: ClassificationRules) -> None:
+        """Update the heuristic rules used in rule-based classification mode."""
+        self.rules = rules
 
     @property
     def is_neural(self) -> bool:
@@ -118,13 +124,15 @@ class StyleClassifier:
             "서술 종결어미": 0.15,
         }
 
+        compiled = self.rules.compile()
         results: List[PredictionItem] = []
         total = len(texts)
         for i, text in enumerate(texts):
             label, _, reason = auto_label_sentence(
                 text,
                 min_length=1,
-                label_noun_ending_as_speech=True,
+                rules=self.rules,
+                compiled=compiled,
             )
             if label == 1:
                 prob = rule_prob_map.get(reason, 0.82)

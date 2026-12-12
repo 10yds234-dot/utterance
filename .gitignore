@@ -5,6 +5,7 @@ __pycache__/
 build/
 dist/
 models/
+rules_config.json
 packaging/icons/
 .DS_Store
 *.dmg

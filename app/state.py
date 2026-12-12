@@ -9,22 +9,25 @@ from PySide6.QtCore import QObject, Signal
 from app.core.device import DeviceInfo, get_device_info
 from app.core.inference import StyleClassifier
 from app.core.preprocessing import DatasetBundle
+from app.core.rules import ClassificationRules, load_rules, save_rules
 from app.core.trainer_engine import EvaluationResult
 
 
 class AppState(QObject):
-    """Holds current dataset, classifier, and evaluation result with Qt signals."""
+    """Holds current dataset, classifier, user rules, and evaluation result."""
 
     dataset_changed = Signal(object)  # Optional[DatasetBundle]
     model_changed = Signal(object)  # StyleClassifier
     eval_changed = Signal(object)  # Optional[EvaluationResult]
+    rules_changed = Signal(object)  # ClassificationRules
     status_message = Signal(str)
 
     def __init__(self) -> None:
         super().__init__()
         self.device_info: DeviceInfo = get_device_info()
+        self.rules: ClassificationRules = load_rules()
         self.dataset: Optional[DatasetBundle] = None
-        self.classifier: StyleClassifier = StyleClassifier()
+        self.classifier: StyleClassifier = StyleClassifier(rules=self.rules)
         self.eval_result: Optional[EvaluationResult] = None
 
     def set_dataset(self, bundle: Optional[DatasetBundle]) -> None:
@@ -52,3 +55,13 @@ class AppState(QObject):
             self.status_message.emit(
                 f"평가 완료 — Accuracy {result.accuracy:.4f} / F1 {result.f1:.4f}"
             )
+
+    def update_rules(self, rules: ClassificationRules, *, persist: bool = True) -> None:
+        self.rules = rules
+        self.classifier.set_rules(rules)
+        if persist:
+            saved_path = save_rules(rules)
+            self.status_message.emit(f"분류 규칙이 저장 및 적용되었습니다: {saved_path}")
+        else:
+            self.status_message.emit("분류 규칙이 적용되었습니다.")
+        self.rules_changed.emit(rules)

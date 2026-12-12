@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import List, Optional
 
 import pandas as pd
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -47,6 +47,8 @@ from app.ui.widgets.cards import ProportionBar, SectionCard, StatCard
 
 class InferencePage(QWidget):
     """Classify sentences or full documents into 발화문(1) vs 서술문(0)."""
+
+    request_open_rules_page = Signal()
 
     def __init__(self, state: AppState, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -101,11 +103,15 @@ class InferencePage(QWidget):
         self.rule_mode_btn = QPushButton("규칙 기반 모드")
         self.rule_mode_btn.clicked.connect(self._switch_to_rule_mode)
 
+        self.open_rules_btn = QPushButton("분류 기준 보기/수정")
+        self.open_rules_btn.clicked.connect(self.request_open_rules_page.emit)
+
         row1.addWidget(self.model_path_edit, 1)
         row1.addWidget(self.browse_model_btn)
         row1.addWidget(self.device_combo)
         row1.addWidget(self.load_model_btn)
         row1.addWidget(self.rule_mode_btn)
+        row1.addWidget(self.open_rules_btn)
         model_card.root_layout.addLayout(row1)
 
         row2 = QHBoxLayout()

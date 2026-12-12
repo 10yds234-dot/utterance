@@ -14,6 +14,12 @@ from app.core.preprocessing import (
     load_and_preprocess,
     split_sentences,
 )
+from app.core.rules import (
+    ClassificationRules,
+    load_rules,
+    parse_token_list,
+    save_rules,
+)
 
 
 class TestPreprocessing(unittest.TestCase):
@@ -110,6 +116,30 @@ class TestPreprocessing(unittest.TestCase):
         for item in narr_items:
             self.assertEqual(item.label_id, 0, f"Expected 서술문 for: {item.text}")
             self.assertEqual(item.label_name, "서술문", f"Unexpected label for: {item.text}")
+
+    def test_custom_rules_and_persistence(self) -> None:
+        custom = ClassificationRules(
+            narration_endings=["다", "함", "임"],
+            enable_noun_ending_as_speech=False,
+        )
+        # '함.' should now classify as 서술문(0)
+        lbl, _, src = auto_label_sentence("오늘 회의 내용을 정리함.", min_length=1, rules=custom)
+        self.assertEqual(lbl, 0)
+        self.assertEqual(src, "서술 종결어미")
+
+        # Noun ending should become 미분류 when disabled
+        lbl_noun, _, _ = auto_label_sentence("정말 좋은 생각.", min_length=1, rules=custom)
+        self.assertIsNone(lbl_noun)
+
+        # Save & reload JSON persistence
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "rules_config.json"
+            save_rules(custom, cfg_path)
+            loaded = load_rules(cfg_path)
+            self.assertEqual(loaded.narration_endings, ["다", "함", "임"])
+            self.assertFalse(loaded.enable_noun_ending_as_speech)
+
+        self.assertEqual(parse_token_list("다, 함, 다, 임\n음"), ["다", "함", "임", "음"])
 
 
 if __name__ == "__main__":
