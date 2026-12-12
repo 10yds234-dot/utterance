@@ -70,8 +70,6 @@ for meta_pkg in (
     "filelock",
     "numpy",
     "pandas",
-    "scipy",
-    "scikit-learn",
     "PySide6",
 ):
     datas += safe_copy_metadata(meta_pkg)
@@ -81,13 +79,6 @@ for data_pkg in ("certifi", "transformers", "tokenizers"):
     datas += safe_collect_data(data_pkg)
 
 hiddenimports = [
-    "sklearn.utils._cython_blas",
-    "sklearn.neighbors.typedefs",
-    "sklearn.neighbors.quad_tree",
-    "sklearn.tree._utils",
-    "sklearn.metrics._pairwise_distances_reduction._datasets_pair",
-    "sklearn.metrics._pairwise_distances_reduction._middle_term_computer",
-    "scipy.special.cython_special",
     "transformers.models.bert",
     "transformers.models.bert.modeling_bert",
     "transformers.models.bert.tokenization_bert",
@@ -101,6 +92,8 @@ hiddenimports = [
 ]
 
 excludes = [
+    "sklearn",
+    "scipy",
     "datasets",
     "accelerate",
     "pyarrow",
@@ -183,8 +176,8 @@ else:
             bundle_identifier="com.utterance.studio",
             info_plist={
                 "CFBundleDisplayName": "Utterance Studio",
-                "CFBundleShortVersionString": "0.2.0",
-                "CFBundleVersion": "0.2.0",
+                "CFBundleShortVersionString": "0.4.0",
+                "CFBundleVersion": "0.4.0",
                 "NSHighResolutionCapable": True,
                 "LSMinimumSystemVersion": "12.0",
             },

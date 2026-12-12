@@ -12,7 +12,6 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
     QComboBox,
-    QDoubleSpinBox,
     QFileDialog,
     QHBoxLayout,
     QHeaderView,
@@ -32,7 +31,6 @@ from app.core.preprocessing import (
     DatasetBundle,
     PreprocessConfig,
     load_and_preprocess,
-    resplit_dataset,
 )
 from app.state import AppState
 from app.ui.styles import COLORS
@@ -95,14 +93,29 @@ class DataPage(QWidget):
         opts_row1 = QHBoxLayout()
         opts_row1.setSpacing(16)
 
+        self.unwrap_lines_cb = QCheckBox("줄바꿈으로 끊긴 긴 문장 이어붙이기")
+        self.unwrap_lines_cb.setChecked(True)
+        self.unwrap_lines_cb.setToolTip(
+            "문장 중간에 줄바꿈이 들어가 앞부분이 문장부호 없는 비문장으로 잘리는 현상을 방지합니다."
+        )
+
         self.fix_dash_cb = QCheckBox("줄표(—) 앞 공백 누락 보정 ([.?!]— 분리)")
         self.fix_dash_cb.setChecked(True)
         self.fix_dash_cb.setToolTip(
-            "원본 노트북 오류 분석에서 발견된 '되었지요.—이렇게' 문장 병합 오류를 방지합니다."
+            "'되었지요.—이렇게'처럼 마침표와 줄표가 붙어 두 문장이 합쳐지는 오류를 방지합니다."
         )
 
-        self.strip_report_cb = QCheckBox("인용 전달절 제거 후 발화문 라벨링")
+        self.strip_report_cb = QCheckBox("인용 전달절 제거 후 발화문 분류")
         self.strip_report_cb.setChecked(True)
+
+        opts_row1.addWidget(self.unwrap_lines_cb)
+        opts_row1.addWidget(self.fix_dash_cb)
+        opts_row1.addWidget(self.strip_report_cb)
+        opts_row1.addStretch(1)
+        cfg_card.root_layout.addLayout(opts_row1)
+
+        opts_row2 = QHBoxLayout()
+        opts_row2.setSpacing(14)
 
         self.noun_speech_cb = QCheckBox("명사·단어 문장 자동 구분 (대화→발화 / 일반→서술)")
         self.noun_speech_cb.setChecked(True)
@@ -113,39 +126,15 @@ class DataPage(QWidget):
         self.dedup_cb = QCheckBox("중복 문장 제거")
         self.dedup_cb.setChecked(True)
 
-        opts_row1.addWidget(self.fix_dash_cb)
-        opts_row1.addWidget(self.strip_report_cb)
-        opts_row1.addWidget(self.noun_speech_cb)
-        opts_row1.addWidget(self.dedup_cb)
-        opts_row1.addStretch(1)
-        cfg_card.root_layout.addLayout(opts_row1)
-
-        opts_row2 = QHBoxLayout()
-        opts_row2.setSpacing(14)
-
         self.min_len_spin = QSpinBox()
         self.min_len_spin.setRange(1, 200)
         self.min_len_spin.setValue(10)
         self.min_len_spin.setFixedWidth(74)
 
-        self.test_ratio_spin = QDoubleSpinBox()
-        self.test_ratio_spin.setRange(0.05, 0.50)
-        self.test_ratio_spin.setSingleStep(0.05)
-        self.test_ratio_spin.setDecimals(2)
-        self.test_ratio_spin.setValue(0.20)
-        self.test_ratio_spin.setFixedWidth(78)
-
-        self.seed_spin = QSpinBox()
-        self.seed_spin.setRange(0, 999999)
-        self.seed_spin.setValue(42)
-        self.seed_spin.setFixedWidth(84)
-
+        opts_row2.addWidget(self.noun_speech_cb)
+        opts_row2.addWidget(self.dedup_cb)
         opts_row2.addWidget(QLabel("최소 문장 길이:"))
         opts_row2.addWidget(self.min_len_spin)
-        opts_row2.addWidget(QLabel("시험 분할 비율:"))
-        opts_row2.addWidget(self.test_ratio_spin)
-        opts_row2.addWidget(QLabel("시드(Seed):"))
-        opts_row2.addWidget(self.seed_spin)
         opts_row2.addStretch(1)
         cfg_card.root_layout.addLayout(opts_row2)
 
@@ -284,11 +273,10 @@ class DataPage(QWidget):
         cfg = PreprocessConfig(
             min_length=int(self.min_len_spin.value()),
             fix_dash_split=self.fix_dash_cb.isChecked(),
+            unwrap_lines=self.unwrap_lines_cb.isChecked(),
             strip_reporting_clause=self.strip_report_cb.isChecked(),
             label_noun_ending_as_speech=self.noun_speech_cb.isChecked(),
             deduplicate=self.dedup_cb.isChecked(),
-            test_size=float(self.test_ratio_spin.value()),
-            seed=int(self.seed_spin.value()),
             rules=self.state.rules,
         )
         try:
@@ -313,7 +301,7 @@ class DataPage(QWidget):
 
         self.stat_para.set_value(f"{bundle.paragraph_count:,}", f"원시 항목 {bundle.raw_sentence_count:,}")
         self.stat_extracted.set_value(
-            f"{total:,}", f"시험 {len(bundle.test_df):,} · 중복 -{bundle.duplicates_removed:,}"
+            f"{total:,}", f"중복 제거 {bundle.duplicates_removed:,}"
         )
         self.stat_narr.set_value(f"{narr:,}", f"{nr * 100:.1f}%" if total else "0.0%")
         self.stat_speech.set_value(f"{speech:,}", f"{sr * 100:.1f}%" if total else "0.0%")
@@ -421,12 +409,6 @@ class DataPage(QWidget):
         new_val = (old_val + 1) % 3
         bundle.full_df.at[orig_idx, "label"] = new_val
         bundle.full_df.at[orig_idx, "rule_source"] = "수동 수정"
-
-        train_df, test_df = resplit_dataset(
-            bundle.full_df, bundle.config.test_size, bundle.config.seed
-        )
-        bundle.train_df = train_df
-        bundle.test_df = test_df
 
         self.state.set_dataset(bundle)
         self._update_stats(bundle)

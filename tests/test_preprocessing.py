@@ -1,4 +1,4 @@
-"""Unit tests for 3-class preprocessing, rules, persistence, and rule-based inference."""
+"""Unit tests for 3-class preprocessing, line unwrapping, rules, and rule-based inference."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from app.core.preprocessing import (
     auto_label_sentence,
     load_and_preprocess,
     split_sentences,
+    unwrap_broken_lines,
 )
 from app.core.rules import (
     ClassificationRules,
@@ -33,6 +34,41 @@ class TestPreprocessing(unittest.TestCase):
         orig = split_sentences(text, fix_dash_split=False, min_length=5)
         self.assertEqual(len(orig), 1)
 
+    def test_unwrap_long_sentence_and_preserve_headings(self) -> None:
+        wrapped_txt = (
+            "제1장\n"
+            "나는 어두운 정거장 대합실에 앉아 오랫동안 시계를\n"
+            "올려다보았다.\n\n"
+            "정거장 대합실의 풍경\n"
+            "어느 날 저녁, 그는 창밖을 바라보며\n"
+            "깊은 생각에 잠겼다.\n"
+        )
+        unwrapped = unwrap_broken_lines(wrapped_txt)
+        self.assertEqual(
+            unwrapped,
+            [
+                "제1장",
+                "나는 어두운 정거장 대합실에 앉아 오랫동안 시계를 올려다보았다.",
+                "정거장 대합실의 풍경",
+                "어느 날 저녁, 그는 창밖을 바라보며 깊은 생각에 잠겼다.",
+            ],
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "wrapped.txt"
+            p.write_text(wrapped_txt, encoding="utf-8")
+            bundle = load_and_preprocess(p, PreprocessConfig(min_length=2))
+            self.assertEqual(bundle.narration_count, 2)
+            self.assertEqual(bundle.non_sentence_count, 2)
+            self.assertEqual(bundle.speech_count, 0)
+
+    def test_numbered_heading_and_initials_not_split(self) -> None:
+        self.assertEqual(split_sentences("1. 서론", min_length=1), ["1. 서론"])
+        self.assertEqual(
+            split_sentences("W. G. 제발트는 조용히 말했다.", min_length=1),
+            ["W. G. 제발트는 조용히 말했다."],
+        )
+
     def test_auto_label_reporting_clause(self) -> None:
         sent = "나는 여기서 오래 기다렸어, 라고 그가 조용히 말했다."
         label, cleaned, source = auto_label_sentence(sent)
@@ -52,6 +88,12 @@ class TestPreprocessing(unittest.TestCase):
         )
         self.assertEqual(lbl0, 0)
         self.assertEqual(src0, "서술 종결어미")
+
+    def test_unfinished_clause_not_labeled_as_noun_phrase(self) -> None:
+        lbl, _, _ = auto_label_sentence(
+            "나는 어두운 정거장 대합실에 앉아 오랫동안 시계를", min_length=1
+        )
+        self.assertIsNone(lbl)
 
     def test_load_nikl_json_bundle(self) -> None:
         sample_json = {
@@ -76,13 +118,12 @@ class TestPreprocessing(unittest.TestCase):
             p = Path(tmp) / "sample.json"
             p.write_text(json.dumps(sample_json, ensure_ascii=False), encoding="utf-8")
 
-            bundle = load_and_preprocess(p, PreprocessConfig(test_size=0.34, seed=42))
+            bundle = load_and_preprocess(p, PreprocessConfig())
             self.assertEqual(bundle.paragraph_count, 1)
             self.assertEqual(len(bundle.full_df), 6)
             self.assertEqual(bundle.speech_count, 3)
             self.assertEqual(bundle.narration_count, 3)
             self.assertEqual(bundle.non_sentence_count, 0)
-            self.assertEqual(len(bundle.train_df) + len(bundle.test_df), 6)
 
     def test_three_class_rule_based_inference(self) -> None:
         clf = StyleClassifier()
@@ -125,15 +166,27 @@ class TestPreprocessing(unittest.TestCase):
         ]
 
         for item in clf.predict(speech_cases):
-            self.assertEqual(item.label_id, 1, f"Expected 발화문 for: {item.text} (got {item.label_name} / {item.source})")
+            self.assertEqual(
+                item.label_id,
+                1,
+                f"Expected 발화문 for: {item.text} (got {item.label_name} / {item.source})",
+            )
             self.assertEqual(item.label_name, "발화문")
 
         for item in clf.predict(narration_cases):
-            self.assertEqual(item.label_id, 0, f"Expected 서술문 for: {item.text} (got {item.label_name} / {item.source})")
+            self.assertEqual(
+                item.label_id,
+                0,
+                f"Expected 서술문 for: {item.text} (got {item.label_name} / {item.source})",
+            )
             self.assertEqual(item.label_name, "서술문")
 
         for item in clf.predict(non_sentence_cases):
-            self.assertEqual(item.label_id, 2, f"Expected 비문장 for: {item.text} (got {item.label_name} / {item.source})")
+            self.assertEqual(
+                item.label_id,
+                2,
+                f"Expected 비문장 for: {item.text} (got {item.label_name} / {item.source})",
+            )
             self.assertEqual(item.label_name, "비문장")
 
     def test_custom_rules_and_persistence(self) -> None:
